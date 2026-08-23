@@ -1,0 +1,15 @@
+{
+  "name": "doomtransmit",
+  "version": "1.0.0",
+  "description": "Compartilhamento de tela via navegador usando WebRTC",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "dotenv": "^17.4.2",
+    "express": "^4.19.2",
+    "express-session": "^1.19.0",
+    "socket.io": "^4.7.5"
+  }
+}
