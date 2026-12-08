@@ -1,7 +1,24 @@
+# Segredos e contas (as contas vêm do .env via env_file, nunca da imagem)
+.env
+.env.*
+users.json
+users.json.example
+
+# Dependências e artefatos locais
 node_modules
 npm-debug.log
+*.log
+logs
+
+# Git, docs e arquivos de deploy que não precisam ir para a imagem
 .git
 .gitignore
+.vscode
+.claude
+*.md
 Dockerfile
 docker-compose.yml
 .dockerignore
+Caddyfile
+.DS_Store
+Thumbs.db

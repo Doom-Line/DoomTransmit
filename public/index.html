@@ -2,40 +2,136 @@
 <html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>DoomTransmit - Compartilhar Tela</title>
-    <link rel="icon" href="/favicon.ico" type="image/x-icon" />
-    <link rel="stylesheet" href="/style.css?v=20260817" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#08080b" />
+    <meta name="robots" content="noindex" />
+    <title>Painel · DoomTransmit</title>
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/css/style.css" />
+    <script defer src="/js/common.js"></script>
+    <script defer src="/js/dashboard.js"></script>
   </head>
   <body>
-    <main class="card">
-      <h1>DoomTransmit</h1>
-      <p class="subtitle">
-        Compartilhe sua tela e envie o link para quem quiser assistir.
-      </p>
-      <button id="startBtn" class="btn btn-primary">
-        Iniciar compartilhamento
-      </button>
-      <p style="margin-top: 20px">
-        <a id="logoutLink" href="#" style="color: var(--muted); font-size: 13px"
-          >Sair</a
-        >
-      </p>
+    <div class="cosmos" aria-hidden="true"></div>
+    <a class="skip-link" href="#main">Pular para o conteúdo</a>
+
+    <header class="topbar">
+      <div class="topbar__title">
+        <a class="brand" href="/" aria-label="DoomTransmit - início">
+          <span class="brand-mark i" data-icon="logo"></span>
+          <span class="brand-name">Doom<span>Transmit</span></span>
+        </a>
+      </div>
+      <div class="topbar__actions">
+        <span class="greeting" id="greeting" hidden>Olá, <strong id="usernameLabel"></strong></span>
+        <button type="button" id="logoutBtn" class="btn btn-ghost btn-sm">
+          <span class="i" data-icon="logout"></span>
+          <span>Sair</span>
+        </button>
+      </div>
+    </header>
+
+    <main id="main" class="container dash">
+      <div id="supportNotice" class="notice notice--warn" role="note" hidden>
+        <span class="i" data-icon="alert"></span>
+        <p>
+          <strong>Este navegador não consegue transmitir a tela.</strong>
+          Para transmitir, use o Chrome, Edge ou Firefox em um computador. Assistir funciona em qualquer
+          navegador, inclusive no celular.
+        </p>
+      </div>
+
+      <section class="card card--enter hero" aria-labelledby="heroTitle">
+        <div class="hero__copy channel">
+          <span class="eyebrow">Seu canal</span>
+          <h1 id="heroTitle" class="gradient-text">Um link fixo, sempre seu</h1>
+          <p>
+            Envie este link uma vez: quem abrir antes da hora fica aguardando e entra sozinho quando você
+            começar a transmitir.
+          </p>
+
+          <div class="channel__status" id="channelStatus">
+            <span class="pill" id="channelPill">
+              <span class="dot" id="channelDot"></span>
+              <span id="channelPillText">Carregando…</span>
+            </span>
+            <span class="meta"><span class="i" data-icon="users"></span><span id="channelViewers">0 espectadores</span></span>
+            <span class="meta" id="channelUptimeWrap" hidden><span class="i" data-icon="clock"></span><span id="channelUptime">00:00</span></span>
+          </div>
+          <p class="channel__live-title" id="channelLiveTitle" hidden></p>
+
+          <div class="share-box">
+            <label for="channelLink" class="sr-only">Link do seu canal</label>
+            <input id="channelLink" class="input" type="text" readonly />
+            <div class="share-box__actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="copyLinkBtn" disabled>
+                <span class="i" data-icon="copy"></span>
+                <span id="copyLinkLabel">Copiar</span>
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm" id="shareLinkBtn" hidden>
+                <span class="i" data-icon="share"></span>
+                Compartilhar
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <form id="startForm" class="hero__form" action="/host.html" method="get" novalidate>
+          <div class="field">
+            <label for="broadcastTitle">Título <span class="subtle">(opcional)</span></label>
+            <input
+              id="broadcastTitle"
+              class="input"
+              type="text"
+              maxlength="80"
+              autocomplete="off"
+              placeholder="Ex.: Ranked de sexta à noite"
+              aria-describedby="titleHint"
+            />
+            <span class="field__hint" id="titleHint">Aparece para quem estiver assistindo. Pode ser mudado ao vivo no estúdio.</span>
+          </div>
+          <button type="submit" id="startBtn" class="btn btn-primary btn-lg btn-block">
+            <span class="i btn__icon" data-icon="zap" id="startIcon"></span>
+            <span class="btn__label" id="startLabel">Iniciar transmissão</span>
+          </button>
+          <ol class="steps">
+            <li><span class="steps__num">1</span>Escolha a tela, janela ou aba</li>
+            <li><span class="steps__num">2</span>Envie o link do seu canal para a galera</li>
+            <li><span class="steps__num">3</span>Converse no chat e receba reações ao vivo</li>
+          </ol>
+        </form>
+      </section>
+
+      <section aria-labelledby="liveTitle">
+        <div class="section-head">
+          <h2 id="liveTitle">Ao vivo agora</h2>
+          <button type="button" id="refreshBtn" class="btn btn-ghost btn-sm" aria-label="Atualizar lista">
+            <span class="i" data-icon="refresh"></span>
+            <span class="btn-label-sm-hide">Atualizar</span>
+          </button>
+        </div>
+
+        <div id="liveLoading" class="stack" aria-hidden="true">
+          <div class="skeleton"></div>
+        </div>
+
+        <ul id="liveList" class="room-list" hidden></ul>
+        <p id="liveAnnounce" class="sr-only" aria-live="polite"></p>
+
+        <div id="liveEmpty" class="empty-state" hidden>
+          <span class="i" data-icon="tv"></span>
+          <p>Ninguém mais está ao vivo agora.</p>
+          <p class="subtle">Quando outra conta começar a transmitir, ela aparece aqui.</p>
+        </div>
+
+        <div id="liveError" class="empty-state" hidden>
+          <span class="i" data-icon="alert"></span>
+          <p id="liveErrorText">Não foi possível carregar as transmissões ao vivo.</p>
+          <button type="button" id="retryBtn" class="btn btn-secondary btn-sm">Tentar novamente</button>
+        </div>
+      </section>
     </main>
-
-    <script>
-      document.getElementById("startBtn").addEventListener("click", () => {
-        const roomId = crypto.randomUUID().replace(/-/g, "").slice(0, 10)
-        window.location.href = `/host.html?room=${roomId}`
-      })
-
-      document
-        .getElementById("logoutLink")
-        .addEventListener("click", async (event) => {
-          event.preventDefault()
-          await fetch("/api/logout", { method: "POST" })
-          window.location.href = "/login.html"
-        })
-    </script>
   </body>
 </html>

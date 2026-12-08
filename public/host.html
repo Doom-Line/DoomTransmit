@@ -2,69 +2,270 @@
 <html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>DoomTransmit - Transmitindo</title>
-    <link rel="icon" href="/favicon.ico" type="image/x-icon" />
-    <link rel="stylesheet" href="/style.css?v=20260817"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#08080b" />
+    <meta name="robots" content="noindex" />
+    <title>Estúdio · DoomTransmit</title>
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/css/style.css" />
+    <script defer src="/socket.io/socket.io.js"></script>
+    <script defer src="/vendor/livekit-client.umd.js"></script>
+    <script defer src="/js/common.js"></script>
+    <script defer src="/js/host.js"></script>
   </head>
   <body>
-    <main class="card host-layout">
-      <div id="sourceSelect" class="source-select">
-        <h1 style="margin: 0 0 8px; font-size: 22px">
-          O que deseja compartilhar?
-        </h1>
-        <p class="subtitle" style="margin-bottom: 24px">
-          Escolha entre transmitir a tela inteira ou apenas um aplicativo
-          especifico (nesse caso, apenas o som do proprio aplicativo/janela e
-          transmitido).
-        </p>
-        <p
-          class="subtitle"
-          style="margin-top: -12px; margin-bottom: 24px; font-size: 13px"
-        >
-          ⚠️ Ao escolher "Um aplicativo", marque a caixa "Compartilhar áudio" na
-          janela do navegador. Em algumas versoes do Chrome/Windows essa opção
-          ainda captura o áudio do sistema inteiro (limitacao do navegador, não
-          do DoomTransmit) — se isso acontecer, use "Tela inteira".
-        </p>
-        <div class="source-options">
-          <button id="shareScreenBtn" class="btn btn-primary">
-            🖥️ Tela inteira
-          </button>
-          <button id="shareAppBtn" class="btn btn-primary">
-            🪟 Um aplicativo
-          </button>
-        </div>
-      </div>
+    <a class="skip-link" href="#main">Pular para o conteúdo</a>
 
-      <div id="broadcastPanel" class="hidden">
-        <div class="top-bar">
-          <h1 style="margin: 0; font-size: 22px">Sua transmissão</h1>
-          <div class="top-bar-actions">
-            <button id="switchSourceBtn" class="copy-btn">Trocar fonte</button>
-            <button id="stopBtn" class="btn btn-danger">Encerrar</button>
-            <button id="logoutBtn" class="copy-btn">Sair</button>
+    <header class="topbar">
+      <div class="topbar__title">
+        <a class="brand" href="/" aria-label="DoomTransmit - voltar ao painel">
+          <span class="brand-mark i" data-icon="logo"></span>
+          <span class="brand-name brand-name--collapse">Doom<span>Transmit</span></span>
+        </a>
+        <span class="topbar__divider" aria-hidden="true"></span>
+        <span class="topbar__room" id="roomTitleLabel">Estúdio</span>
+      </div>
+      <div class="topbar__actions">
+        <span id="connPill" class="pill" role="status" aria-live="polite">
+          <span class="dot" id="connDot"></span>
+          <span id="connText">Preparando</span>
+        </span>
+      </div>
+    </header>
+
+    <main id="main">
+      <!-- 1. Escolha da fonte ------------------------------------------------ -->
+      <section id="pickerView" class="page-center" aria-labelledby="pickerTitle">
+        <div class="card card--enter picker">
+          <div class="picker__head">
+            <span class="eyebrow">Passo 1 de 2</span>
+            <h1 id="pickerTitle" class="gradient-text">O que você quer transmitir?</h1>
+            <p class="muted">
+              Escolha a qualidade e depois a fonte. O navegador vai pedir permissão para compartilhar.
+            </p>
+          </div>
+
+          <div id="unsupportedNotice" class="notice notice--warn" role="note" hidden>
+            <span class="i" data-icon="alert"></span>
+            <p>
+              <strong>Este navegador não permite compartilhar a tela.</strong>
+              Use o Chrome, Edge ou Firefox em um computador para transmitir.
+            </p>
+          </div>
+
+          <div class="picker__options">
+            <div class="field">
+              <label for="qualitySelect">Qualidade</label>
+              <select id="qualitySelect" class="select" aria-describedby="qualityHint"></select>
+              <span class="field__hint" id="qualityHint"></span>
+            </div>
+            <div class="notice" role="note">
+              <span class="i" data-icon="volume"></span>
+              <p>
+                Para enviar som, marque <strong>Compartilhar áudio</strong> na janela do navegador. O
+                microfone pode ser ligado depois, no estúdio.
+              </p>
+            </div>
+          </div>
+
+          <div class="source-grid" id="sourceOptions" role="group" aria-label="Fontes disponíveis"></div>
+
+          <div class="picker__foot">
+            <a href="/" class="btn btn-ghost">
+              <span class="i" data-icon="arrow-left"></span>
+              Voltar ao painel
+            </a>
+            <span class="kbd-hint">
+              Dica: “Janela” envia só o áudio do próprio aplicativo (quando o navegador suporta).
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Estúdio ao vivo -------------------------------------------------- -->
+      <section id="studioView" class="studio" aria-label="Estúdio de transmissão" hidden>
+        <div class="studio__main">
+          <div class="stage" id="stage">
+            <video id="preview" autoplay muted playsinline aria-label="Prévia da sua transmissão"></video>
+
+            <div class="stage__badges">
+              <span class="live-badge" id="liveBadge"><span class="dot"></span><span id="liveBadgeText">AO VIVO</span></span>
+              <span class="badge" aria-label="Tempo de transmissão"><span class="i" data-icon="clock"></span><span id="uptime">00:00</span></span>
+              <span class="badge" aria-label="Espectadores"><span class="i" data-icon="eye"></span><span id="viewerBadge">0</span></span>
+            </div>
+
+            <div class="reaction-layer" id="reactionLayer" aria-hidden="true"></div>
+
+            <div class="stage-overlay stage-overlay--soft" id="pausedOverlay" hidden>
+              <span class="state-icon state-icon--warn"><span class="i" data-icon="pause"></span></span>
+              <h2>Transmissão pausada</h2>
+              <p>Os espectadores veem um aviso de pausa e não recebem a imagem nem o áudio da fonte.</p>
+              <button type="button" class="btn btn-primary" id="resumeBtn">
+                <span class="i" data-icon="play"></span>
+                Retomar
+              </button>
+            </div>
+
+            <div class="stage-overlay" id="sourceLostOverlay" role="alert" hidden>
+              <span class="state-icon state-icon--warn"><span class="i" data-icon="alert"></span></span>
+              <h2>O compartilhamento foi interrompido</h2>
+              <p>
+                Você parou de compartilhar pelo navegador. Os espectadores continuam conectados: escolha
+                uma nova fonte para continuar ou encerre a transmissão.
+              </p>
+              <div class="row">
+                <button type="button" class="btn btn-primary" id="lostPickBtn">
+                  <span class="i" data-icon="swap"></span>
+                  Escolher nova fonte
+                </button>
+                <button type="button" class="btn btn-danger" id="lostEndBtn">
+                  <span class="i" data-icon="stop"></span>
+                  Encerrar
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="toolbar" role="toolbar" aria-label="Controles da transmissão">
+            <button type="button" class="tool-btn" id="switchBtn" title="Trocar a fonte compartilhada">
+              <span class="i" data-icon="swap"></span>
+              <span class="tool-btn__label">Trocar fonte</span>
+            </button>
+            <span class="tool-select">
+              <span class="i" data-icon="sliders"></span>
+              <label for="liveQuality" class="sr-only">Qualidade da transmissão</label>
+              <select id="liveQuality" class="select"></select>
+            </span>
+            <button type="button" class="tool-btn tool-btn--mic" id="micBtn" aria-pressed="false" title="Ligar ou desligar o microfone">
+              <span class="i" data-icon="mic-off"></span>
+              <span class="tool-btn__label" id="micLabel">Microfone</span>
+              <span class="mic-meter" id="micMeter" aria-hidden="true"></span>
+            </button>
+            <button type="button" class="tool-btn tool-btn--warn" id="pauseBtn" aria-pressed="false" title="Pausar o vídeo e o áudio da fonte">
+              <span class="i" data-icon="pause"></span>
+              <span class="tool-btn__label" id="pauseLabel">Pausar</span>
+            </button>
+            <span class="spacer"></span>
+            <button type="button" class="tool-btn tool-btn--danger" id="endBtn" title="Encerrar a transmissão para todos">
+              <span class="i" data-icon="stop"></span>
+              <span class="tool-btn__label">Encerrar</span>
+            </button>
+          </div>
+
+          <div class="source-info" id="sourceInfo" aria-live="polite">
+            <span><span class="i" data-icon="monitor"></span><span id="infoSource" class="source-info__text">Fonte: -</span></span>
+            <span><span class="i" data-icon="volume"></span><span id="infoAudio" class="source-info__text">Áudio: -</span></span>
           </div>
         </div>
 
-        <div class="status">
-          <span id="statusDot" class="dot"></span
-          ><span id="statusText">Iniciando...</span>
-        </div>
-        <div class="viewer-count" id="viewerCount">
-          0 espectador(es) conectado(s)
-        </div>
+        <aside class="studio__side" aria-label="Painel lateral">
+          <section class="panel" aria-labelledby="shareTitle">
+            <div class="panel__header">
+              <h2 class="panel__title" id="shareTitle"><span class="i" data-icon="link"></span>Link do seu canal</h2>
+            </div>
+            <div class="share-box">
+              <label for="shareLink" class="sr-only">Link do seu canal</label>
+              <input id="shareLink" class="input" type="text" readonly />
+              <div class="share-box__actions">
+                <button type="button" class="btn btn-primary btn-sm" id="copyLinkBtn">
+                  <span class="i" data-icon="copy"></span>
+                  <span id="copyLinkLabel">Copiar</span>
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm" id="shareBtn" hidden>
+                  <span class="i" data-icon="share"></span>
+                  Compartilhar
+                </button>
+              </div>
+              <p class="field__hint">O link é sempre o mesmo: quem abrir fora do horário aguarda a próxima transmissão.</p>
+            </div>
+            <form class="field" id="titleForm" autocomplete="off" novalidate>
+              <label for="titleInput">Título da transmissão</label>
+              <div class="title-form">
+                <input id="titleInput" class="input" type="text" maxlength="80" />
+                <button type="submit" class="btn btn-secondary btn-sm" id="titleSaveBtn" disabled>
+                  <span class="i" data-icon="check"></span>
+                  Salvar
+                </button>
+              </div>
+              <span class="field__hint">Muda na hora para quem está assistindo.</span>
+            </form>
+          </section>
 
-        <div class="link-box">
-          <input id="linkInput" type="text" readonly />
-          <button id="copyBtn" class="copy-btn">Copiar link</button>
-        </div>
+          <section class="panel" aria-labelledby="viewersTitle">
+            <div class="panel__header">
+              <h2 class="panel__title" id="viewersTitle"><span class="i" data-icon="users"></span>Espectadores</h2>
+              <span class="count-chip" id="viewerCount">0</span>
+            </div>
+            <ul class="viewer-list" id="viewerList"></ul>
+            <p class="list-empty" id="viewersEmpty">Ninguém assistindo ainda. Envie o link!</p>
+          </section>
 
-        <video id="preview" autoplay muted playsinline></video>
-      </div>
+          <section class="panel" aria-labelledby="statsTitle">
+            <div class="panel__header">
+              <h2 class="panel__title" id="statsTitle"><span class="i" data-icon="activity"></span>Estatísticas</h2>
+            </div>
+            <dl class="stats-grid">
+              <div class="stat"><dt>Envio total</dt><dd id="statBitrate">-</dd></div>
+              <div class="stat"><dt>Resolução</dt><dd id="statResolution">-</dd></div>
+              <div class="stat"><dt>Quadros/s</dt><dd id="statFps">-</dd></div>
+              <div class="stat"><dt>Assistindo</dt><dd id="statPeers">0</dd></div>
+              <div class="stat"><dt>Camadas</dt><dd id="statLayers">-</dd></div>
+              <div class="stat stat--wide" id="statLimitWrap" hidden><dt>Limitação</dt><dd id="statLimit">-</dd></div>
+            </dl>
+          </section>
+
+          <section class="panel chat" aria-labelledby="chatTitle">
+            <div class="panel__header">
+              <h2 class="panel__title" id="chatTitle"><span class="i" data-icon="chat"></span>Chat</h2>
+            </div>
+            <ol class="chat__log" id="chatLog" aria-live="polite" aria-relevant="additions" tabindex="0" aria-label="Mensagens do chat"></ol>
+            <p class="chat__empty" id="chatEmpty">Nenhuma mensagem ainda.</p>
+            <form class="chat__form" id="chatForm" autocomplete="off">
+              <label for="chatInput" class="sr-only">Mensagem</label>
+              <input id="chatInput" class="input" type="text" maxlength="500" />
+              <span class="chat__counter" id="chatCounter" aria-live="polite"></span>
+              <button type="submit" class="btn btn-primary chat__send" aria-label="Enviar mensagem">
+                <span class="i" data-icon="send"></span>
+              </button>
+            </form>
+          </section>
+        </aside>
+      </section>
+
+      <!-- 3. Fim / erro ------------------------------------------------------- -->
+      <section id="stoppedView" class="page-center" hidden>
+        <div class="card card--enter center-card" role="alert">
+          <span class="state-icon" id="stoppedIcon"><span class="i" data-icon="check-circle"></span></span>
+          <h1 id="stoppedTitle">Transmissão encerrada</h1>
+          <p class="muted" id="stoppedText"></p>
+          <div class="row">
+            <a href="/" class="btn btn-primary" id="stoppedHomeBtn">
+              <span class="i" data-icon="arrow-left"></span>
+              Voltar ao painel
+            </a>
+            <button type="button" class="btn btn-secondary" id="stoppedRetryBtn" hidden>
+              <span class="i" data-icon="refresh"></span>
+              <span id="stoppedRetryLabel">Retomar nesta aba</span>
+            </button>
+          </div>
+        </div>
+      </section>
     </main>
 
-    <script src="/socket.io/socket.io.js"></script>
-    <script src="host.js"></script>
+    <dialog class="modal modal--wide" id="switchDialog" aria-labelledby="switchTitle">
+      <div class="modal__body">
+        <h2 class="modal__title" id="switchTitle">Trocar fonte</h2>
+        <p class="modal__text">
+          Os espectadores continuam conectados. Lembre-se de marcar <strong>Compartilhar áudio</strong> se
+          quiser enviar som.
+        </p>
+        <div class="source-grid" id="switchOptions" role="group" aria-label="Fontes disponíveis"></div>
+      </div>
+      <div class="modal__actions">
+        <button type="button" class="btn btn-secondary" id="switchCancelBtn">Cancelar</button>
+      </div>
+    </dialog>
   </body>
 </html>

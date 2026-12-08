@@ -2,52 +2,84 @@
 <html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>DoomTransmit - Login</title>
-    <link rel="icon" href="/favicon.ico" type="image/x-icon" />
-    <link rel="stylesheet" href="/style.css?v=20260817" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#08080b" />
+    <meta name="robots" content="noindex" />
+    <title>Entrar · DoomTransmit</title>
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/css/style.css" />
+    <script defer src="/js/common.js"></script>
+    <script defer src="/js/login.js"></script>
   </head>
   <body>
-    <main class="card">
-      <h1>DoomTransmit</h1>
-      <p class="subtitle">Entre com suas credenciais para transmitir.</p>
+    <div class="cosmos cosmos--animated" aria-hidden="true"></div>
+    <main class="page-center" id="main">
+      <section class="card card--enter auth-card" aria-labelledby="loginTitle">
+        <header class="auth-card__head">
+          <span class="brand brand--lg">
+            <span class="brand-mark i" data-icon="logo"></span>
+            <span class="brand-name">Doom<span>Transmit</span></span>
+          </span>
+          <h1 id="loginTitle" class="gradient-text">Bem-vindo de volta</h1>
+          <p class="muted">Entre para iniciar uma transmissão.</p>
+        </header>
 
-      <form id="loginForm">
-        <div
-          class="link-box"
-          style="flex-direction: column; align-items: stretch"
-        >
-          <input
-            id="username"
-            type="text"
-            placeholder="Usuario"
-            autocomplete="username"
-            required
-          />
-        </div>
-        <div
-          class="link-box"
-          style="flex-direction: column; align-items: stretch"
-        >
-          <input
-            id="password"
-            type="password"
-            placeholder="Senha"
-            autocomplete="current-password"
-            required
-          />
-        </div>
-        <p
-          id="errorMsg"
-          class="subtitle"
-          style="color: var(--danger); min-height: 20px"
-        ></p>
-        <button type="submit" class="btn btn-primary" style="width: 100%">
-          Entrar
-        </button>
-      </form>
+        <form id="loginForm" class="auth-form" method="post" action="/login.html" novalidate>
+          <div class="field">
+            <label for="username">Usuário</label>
+            <input
+              id="username"
+              name="username"
+              class="input"
+              type="text"
+              autocomplete="username"
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck="false"
+              maxlength="64"
+              required
+            />
+          </div>
+
+          <div class="field">
+            <label for="password">Senha</label>
+            <div class="input-group input-group--addon">
+              <input
+                id="password"
+                name="password"
+                class="input"
+                type="password"
+                autocomplete="current-password"
+                maxlength="256"
+                required
+              />
+              <button
+                type="button"
+                id="togglePassword"
+                class="input-addon"
+                aria-label="Mostrar senha"
+                aria-pressed="false"
+                aria-controls="password"
+              >
+                <span class="i" data-icon="eye"></span>
+              </button>
+            </div>
+          </div>
+
+          <p id="formError" class="form-error" role="alert" aria-live="assertive"></p>
+
+          <button type="submit" id="submitBtn" class="btn btn-primary btn-lg btn-block">
+            <span class="spinner" aria-hidden="true"></span>
+            <span class="btn__label">Entrar</span>
+          </button>
+        </form>
+
+        <p class="auth-foot">
+          Vai só assistir? Não precisa de conta: basta abrir o link que você recebeu.
+        </p>
+      </section>
     </main>
-
-    <script src="login.js"></script>
   </body>
 </html>

@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000">
+  <!-- Buraco negro em nanquim e aquarela: arte estática (usada só como imagem de fundo). -->
+  <defs>
+    <!-- aguada: borda rasgada pelo papel, sangria úmida, pigmento acumulado na borda e granulação -->
+    <filter id="wash" filterUnits="userSpaceOnUse" x="-200" y="-200" width="1400" height="1400" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="4" seed="7" result="warp"/>
+      <feDisplacementMap in="SourceGraphic" in2="warp" scale="70" xChannelSelector="R" yChannelSelector="G" result="ragged"/>
+      <feGaussianBlur in="ragged" stdDeviation="2.5" result="wet"/>
+      <!-- borda escura: o pigmento seca e se acumula na margem da poça -->
+      <feMorphology in="wet" operator="erode" radius="8" result="inner"/>
+      <feGaussianBlur in="inner" stdDeviation="10" result="innerSoft"/>
+      <feComposite in="wet" in2="innerSoft" operator="out" result="rim"/>
+      <feComponentTransfer in="wet" result="body">
+        <feFuncA type="linear" slope="0.42"/>
+      </feComponentTransfer>
+      <feMerge result="pooled">
+        <feMergeNode in="body"/>
+        <feMergeNode in="rim"/>
+      </feMerge>
+      <!-- manchas de densidade (água desigual) -->
+      <feTurbulence type="fractalNoise" baseFrequency="0.007" numOctaves="3" seed="21" result="blotch"/>
+      <feColorMatrix in="blotch" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  2.2 0 0 0 -0.45" result="blotchA"/>
+      <!-- granulação do papel -->
+      <feTurbulence type="fractalNoise" baseFrequency="0.32" numOctaves="3" seed="3" result="grain"/>
+      <feColorMatrix in="grain" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -1.1 0 0 0 1.45" result="grainA"/>
+      <feComposite in="blotchA" in2="grainA" operator="arithmetic" k1="1" result="mask"/>
+      <feComposite in="pooled" in2="mask" operator="in"/>
+    </filter>
+
+    <!-- nanquim: mancha preta densa, bordas que sangram em fiapos -->
+    <filter id="ink" filterUnits="userSpaceOnUse" x="-200" y="-200" width="1400" height="1400" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.028" numOctaves="5" seed="11" result="warp"/>
+      <feDisplacementMap in="SourceGraphic" in2="warp" scale="34" xChannelSelector="R" yChannelSelector="G" result="ragged"/>
+      <feGaussianBlur in="ragged" stdDeviation="1.4"/>
+    </filter>
+
+    <!-- pincel seco: traço quebrado pelas cerdas -->
+    <filter id="dry" filterUnits="userSpaceOnUse" x="-200" y="-200" width="1400" height="1400" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.004 0.32" numOctaves="3" seed="5" result="bristle"/>
+      <feColorMatrix in="bristle" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -5 0 0 0 3.1" result="bristleA"/>
+      <feTurbulence type="fractalNoise" baseFrequency="0.03" numOctaves="3" seed="9" result="warp"/>
+      <feDisplacementMap in="SourceGraphic" in2="warp" scale="14" xChannelSelector="R" yChannelSelector="G" result="ragged"/>
+      <feComposite in="ragged" in2="bristleA" operator="in"/>
+    </filter>
+
+    <!-- nanquim diluído: a sangria que se espalha pelo papel molhado -->
+    <filter id="bleed" filterUnits="userSpaceOnUse" x="-200" y="-200" width="1400" height="1400" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.016" numOctaves="4" seed="13" result="warp"/>
+      <feDisplacementMap in="SourceGraphic" in2="warp" scale="60" xChannelSelector="R" yChannelSelector="G" result="ragged"/>
+      <feGaussianBlur in="ragged" stdDeviation="7"/>
+    </filter>
+
+    <!-- respingos -->
+    <filter id="splat" filterUnits="userSpaceOnUse" x="-200" y="-200" width="1400" height="1400">
+      <feTurbulence type="fractalNoise" baseFrequency="0.09" numOctaves="2" seed="2" result="warp"/>
+      <feDisplacementMap in="SourceGraphic" in2="warp" scale="9" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+
+  <!-- aguadas frias, poucas e distantes -->
+  <ellipse cx="700" cy="300" rx="170" ry="120" fill="#3a5bd9" opacity="0.32" filter="url(#wash)"/>
+  <ellipse cx="290" cy="720" rx="120" ry="90" fill="#7b4fd6" opacity="0.26" filter="url(#wash)"/>
+
+  <!-- halo de ferrugem ao redor do horizonte -->
+  <circle cx="500" cy="500" r="275" fill="#9a3414" opacity="0.62" filter="url(#wash)"/>
+  <circle cx="515" cy="485" r="215" fill="#ff6a2b" opacity="0.5" filter="url(#wash)"/>
+
+  <g transform="rotate(-16 500 500)">
+    <!-- disco de acreção: metade de trás (lavagem larga + pincel seco) -->
+    <path d="M70 500A430 96 0 0 1 930 500" fill="none" stroke="#ff6a2b" stroke-width="64" opacity="0.8" filter="url(#wash)"/>
+    <path d="M150 500A350 70 0 0 1 850 500" fill="none" stroke="#ffb547" stroke-width="20" opacity="0.85" filter="url(#dry)"/>
+  </g>
+
+  <!-- horizonte de eventos: mancha de nanquim -->
+  <circle cx="500" cy="500" r="200" fill="#000" opacity="0.55" filter="url(#bleed)"/>
+  <circle cx="500" cy="500" r="168" fill="#000" filter="url(#ink)"/>
+  <circle cx="500" cy="500" r="150" fill="#000"/>
+
+  <g transform="rotate(-16 500 500)">
+    <!-- disco: metade da frente, por cima do núcleo -->
+    <path d="M70 500A430 96 0 0 0 930 500" fill="none" stroke="#ff6a2b" stroke-width="72" opacity="0.92" filter="url(#wash)"/>
+    <path d="M110 506A392 84 0 0 0 890 506" fill="none" stroke="#f3e6cf" stroke-width="12" opacity="0.9" filter="url(#dry)"/>
+    <path d="M200 498A300 60 0 0 0 800 498" fill="none" stroke="#ffb547" stroke-width="16" opacity="0.8" filter="url(#dry)"/>
+  </g>
+
+  <!-- respingos de tinta -->
+  <g filter="url(#splat)">
+    <circle cx="214" cy="248" r="11" fill="#ff6a2b"/>
+    <circle cx="246" cy="226" r="4" fill="#ff6a2b"/>
+    <circle cx="190" cy="282" r="3" fill="#ffb547"/>
+    <circle cx="808" cy="742" r="14" fill="#f3e6cf" opacity="0.85"/>
+    <circle cx="842" cy="714" r="5" fill="#f3e6cf" opacity="0.85"/>
+    <circle cx="780" cy="782" r="3" fill="#ff6a2b"/>
+    <circle cx="862" cy="210" r="6" fill="#ffb547"/>
+    <circle cx="140" cy="640" r="5" fill="#ff6a2b"/>
+    <circle cx="166" cy="610" r="2.5" fill="#ff6a2b"/>
+    <circle cx="232" cy="300" r="2" fill="#f3e6cf"/>
+    <circle cx="884" cy="680" r="2.5" fill="#ffb547"/>
+    <circle cx="610" cy="860" r="4" fill="#ff6a2b" opacity="0.8"/>
+  </g>
+</svg>

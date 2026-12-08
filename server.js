@@ -1,257 +1,487 @@
+"use strict"
+
+require("dotenv").config({ quiet: true })
+
 const path = require("path")
-const crypto = require("crypto")
-const fs = require("fs")
+const http = require("http")
 const express = require("express")
 const session = require("express-session")
-const http = require("http")
 const { Server } = require("socket.io")
-require("dotenv").config()
-const app = express()
-const server = http.createServer(app)
-const PORT = process.env.PORT || 3000
-const SESSION_SECRET = process.env.SESSION_SECRET || ""
-// remove aspas simples/duplas envolvendo o valor, ex: "senha#123" -> senha#123
-function stripQuotes(value) {
-  if (value.length >= 2) {
-    const first = value[0]
-    const last = value[value.length - 1]
-    if ((first === '"' || first === "'") && first === last) {
-      return value.slice(1, -1)
-    }
-  }
-  return value
-}
-function loadUsers() {
-  const usersPath = path.join(__dirname, "users.json")
-  try {
-    const users = JSON.parse(fs.readFileSync(usersPath, "utf8"))
-    if (!Array.isArray(users)) throw new Error("o conteudo precisa ser uma lista")
-    return users.filter(
-      (user) =>
-        user &&
-        typeof user.username === "string" &&
-        user.username &&
-        typeof user.password === "string" &&
-        user.password,
-    )
-  } catch (error) {
-    console.error(`AVISO: nao foi possivel carregar ${usersPath}: ${error.message}`)
-    return []
-  }
-}
-// Compatibilidade temporaria com a lista antiga no .env.
-function parseUsers(raw) {
-  if (!raw) return []
-  return raw
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-    .map((entry) => {
-      const separatorIndex = entry.indexOf(":")
-      if (separatorIndex === -1) return null
-      return {
-        username: stripQuotes(entry.slice(0, separatorIndex).trim()),
-        password: stripQuotes(entry.slice(separatorIndex + 1).trim()),
-      }
-    })
-    .filter((user) => user && user.username && user.password)
-}
-const AUTH_USERS = loadUsers()
-if (AUTH_USERS.length === 0 && process.env.AUTH_USERS) {
-  AUTH_USERS.push(...parseUsers(process.env.AUTH_USERS))
-}
-// Compatibilidade com o formato antigo de usuario unico
-if (process.env.AUTH_USER && process.env.AUTH_PASSWORD) {
-  AUTH_USERS.push({
-    username: process.env.AUTH_USER,
-    password: process.env.AUTH_PASSWORD,
-  })
-}
-if (AUTH_USERS.length === 0 || !SESSION_SECRET) {
+
+const { loadConfig } = require("./src/config")
+const { createAuthenticator, FailureLimiter } = require("./src/auth")
+const { PruningMemoryStore } = require("./src/session-store")
+const { createHostTokens } = require("./src/host-token")
+const { createRoomManager } = require("./src/rooms")
+const { createLiveKit } = require("./src/livekit")
+const { isPlainObject, REACTION_EMOJIS } = require("./src/util")
+const { buildChannelDirectory, channelPath } = require("./src/channels")
+
+const config = loadConfig()
+const PUBLIC_DIR = path.join(__dirname, "public")
+const COOKIE_NAME = "doomtransmit.sid"
+const LOGIN_MAX_FAILURES = 5
+const LOGIN_WINDOW_MS = 5 * 60 * 1000
+// Verificações scrypt simultâneas (cada uma usa ~16 MB e uma thread do libuv).
+const MAX_CONCURRENT_HASH_CHECKS = 4
+
+// ---------- avisos de configuração ----------
+
+if (config.sessionSecretGenerated) {
   console.warn(
-    "AVISO: defina usuarios em users.json e SESSION_SECRET no .env para habilitar o login.",
+    [
+      "",
+      "############################################################",
+      "# AVISO: SESSION_SECRET não definido!                      #",
+      "# Usando um segredo aleatório: todas as sessões serão      #",
+      "# perdidas a cada reinício. Defina SESSION_SECRET no .env. #",
+      "############################################################",
+      "",
+    ].join("\n"),
+  )
+} else if (config.sessionSecretWeak) {
+  console.warn(
+    [
+      "",
+      "############################################################",
+      "# AVISO: SESSION_SECRET fraco!                             #",
+      `# ${config.sessionSecretWeak.padEnd(56)} #`,
+      "# Gere um novo com: openssl rand -hex 32                   #",
+      "############################################################",
+      "",
+    ].join("\n"),
   )
 }
-app.set("trust proxy", 1)
-app.use(express.json())
+
+const authenticator = createAuthenticator(config.users)
+if (authenticator.count === 0) {
+  console.warn("AVISO: nenhuma conta configurada. Defina AUTH_USERS no .env (ex.: AUTH_USERS='usuario:senha').")
+} else {
+  console.log(`${authenticator.count} conta(s) carregada(s) de AUTH_USERS.`)
+}
+// Um canal fixo por conta: /w/<slug do usuário>. Colisões geram aviso.
+const channels = buildChannelDirectory(config.users.map((u) => u.username))
+if (channels.size > 0) {
+  console.log(`Canais: ${channels.entries().map((e) => channelPath(e.channel)).join(", ")}`)
+}
+if (authenticator.invalidCount > 0) {
+  console.warn(`AVISO: ${authenticator.invalidCount} conta(s) ignorada(s) por hash scrypt inválido.`)
+}
+
+// Servidor de mídia (LiveKit): o transmissor envia UMA cópia e o LiveKit repassa aos espectadores.
+const livekit = createLiveKit({
+  apiKey: config.livekit.apiKey,
+  apiSecret: config.livekit.apiSecret,
+  internalUrl: config.livekit.internalUrl,
+  publicUrl: config.livekit.publicUrl,
+  identitySecret: config.sessionSecret,
+})
+if (!livekit.enabled) {
+  console.warn("AVISO: LIVEKIT_API_KEY/LIVEKIT_API_SECRET não definidos: o vídeo não vai funcionar. Veja o README.")
+} else {
+  console.log(`LiveKit: sinalização em ${config.livekit.publicUrl || "mesma origem (/rtc)"}; API interna em ${config.livekit.internalUrl}.`)
+}
+
+// ---------- app / sessão ----------
+
+const app = express()
+const server = http.createServer(app)
+
+app.disable("x-powered-by")
+app.set("trust proxy", config.trustProxy)
+
+/**
+ * IP do cliente para uma requisição crua do Node (ex.: handshake do Socket.IO),
+ * usando exatamente a mesma regra de "trust proxy" do Express (req.ip).
+ */
+function getClientIp(rawReq) {
+  const req = Object.create(app.request)
+  req.headers = (rawReq && rawReq.headers) || {}
+  req.socket = rawReq && rawReq.socket
+  return req.ip || (rawReq && rawReq.socket && rawReq.socket.remoteAddress) || null
+}
+
 const sessionMiddleware = session({
-  secret: SESSION_SECRET || crypto.randomBytes(32).toString("hex"),
-  name: "doomtransmit.sid",
+  store: new PruningMemoryStore(),
+  secret: config.sessionSecret,
+  name: COOKIE_NAME,
   resave: false,
   saveUninitialized: false,
+  rolling: true,
   cookie: {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    maxAge: 1000 * 60 * 60 * 12,
+    secure: config.cookieSecure,
+    maxAge: 12 * 60 * 60 * 1000,
   },
 })
-app.use(sessionMiddleware)
-const io = new Server(server)
-io.engine.use(sessionMiddleware)
-function safeCompare(a, b) {
-  const hash = (value) =>
-    crypto
-      .createHmac("sha256", SESSION_SECRET || "fallback")
-      .update(String(value))
-      .digest()
-  return crypto.timingSafeEqual(hash(a), hash(b))
-}
-const loginAttempts = new Map()
-const MAX_ATTEMPTS = 5
-const ATTEMPTS_WINDOW_MS = 5 * 60 * 1000
-function isRateLimited(ip) {
-  const entry = loginAttempts.get(ip)
-  if (!entry) return false
-  if (Date.now() - entry.firstAttempt > ATTEMPTS_WINDOW_MS) {
-    loginAttempts.delete(ip)
-    return false
+
+// Se o LiveKit estiver em outro endereço (LIVEKIT_URL), libera também o HTTPS dele
+// (o cliente consulta /rtc/validate quando a conexão falha).
+const mediaOrigin = (() => {
+  try {
+    if (!config.livekit.publicUrl) return ""
+    const url = new URL(config.livekit.publicUrl)
+    return `${url.protocol === "ws:" ? "http:" : "https:"}//${url.host}`
+  } catch {
+    return ""
   }
-  return entry.count >= MAX_ATTEMPTS
-}
-function registerFailedAttempt(ip) {
-  const entry = loginAttempts.get(ip)
-  if (!entry || Date.now() - entry.firstAttempt > ATTEMPTS_WINDOW_MS) {
-    loginAttempts.set(ip, { count: 1, firstAttempt: Date.now() })
-  } else {
-    entry.count += 1
-  }
-}
-function findMatchingUser(username, password) {
-  let matched = null
-  // percorre todos os usuarios (sem early-exit) para não vazar timing por posicao
-  for (const user of AUTH_USERS) {
-    const userMatches =
-      typeof username === "string" && safeCompare(username, user.username)
-    const passwordMatches =
-      typeof password === "string" && safeCompare(password, user.password)
-    if (userMatches && passwordMatches) {
-      matched = user
-    }
-  }
-  return matched
-}
-app.post("/api/login", (req, res) => {
-  const ip = req.ip
-  if (isRateLimited(ip)) {
-    return res
-      .status(429)
-      .json({ error: "Muitas tentativas. Tente novamente em alguns minutos." })
-  }
-  const { username, password } = req.body || {}
-  const matchedUser = findMatchingUser(username, password)
-  if (!matchedUser) {
-    registerFailedAttempt(ip)
-    return res.status(401).json({ error: "Usuario ou senha invalidos." })
-  }
-  loginAttempts.delete(ip)
-  req.session.regenerate((err) => {
-    if (err) return res.status(500).json({ error: "Erro ao criar sessao." })
-    req.session.authenticated = true
-    req.session.username = matchedUser.username
-    res.json({ ok: true })
-  })
-})
-app.post("/api/logout", (req, res) => {
-  req.session.destroy(() => {
-    res.clearCookie("doomtransmit.sid")
-    res.json({ ok: true })
-  })
-})
-app.get("/api/session", (req, res) => {
-  res.json({
-    authenticated: Boolean(req.session?.authenticated),
-    username: req.session?.username || null,
-  })
-})
-function requireAuth(req, res, next) {
-  if (req.session?.authenticated) return next()
-  res.redirect(`/login.html?next=${encodeURIComponent(req.originalUrl)}`)
-}
-app.get(["/", "/index.html", "/host.html"], requireAuth, (req, res, next) =>
-  next(),
-)
+})()
+
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self' data: blob:",
+  "media-src 'self' blob: mediastream:",
+  `connect-src 'self' ws: wss:${mediaOrigin ? ` ${mediaOrigin}` : ""}`,
+  "font-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ")
+
 app.use((req, res, next) => {
-  if (
-    req.path.endsWith(".html") ||
-    req.path.endsWith(".css") ||
-    req.path.endsWith(".js")
-  ) {
-    res.setHeader(
-      "Cache-Control",
-      "no-store, no-cache, must-revalidate, max-age=0",
-    )
-    res.setHeader("Pragma", "no-cache")
-    res.setHeader("Expires", "0")
-  }
+  res.setHeader("Content-Security-Policy", CSP)
+  res.setHeader("X-Content-Type-Options", "nosniff")
+  res.setHeader("Referrer-Policy", "no-referrer")
+  res.setHeader("X-Frame-Options", "DENY")
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin")
+  res.setHeader("Permissions-Policy", "display-capture=(self), microphone=(self), camera=(), geolocation=()")
+  // Navegadores só respeitam HSTS via HTTPS; em HTTP o cabeçalho é ignorado.
+  if (config.cookieSecure) res.setHeader("Strict-Transport-Security", "max-age=31536000")
   next()
 })
-app.use(express.static(path.join(__dirname, "public")))
-const rooms = new Map()
-function getRoom(roomId) {
-  if (!rooms.has(roomId)) {
-    rooms.set(roomId, { hostId: null, viewers: new Set() })
-  }
-  return rooms.get(roomId)
+
+app.use(sessionMiddleware)
+
+function isAuthenticated(req) {
+  return Boolean(req.session && req.session.authenticated && req.session.username)
 }
-io.on("connection", (socket) => {
-  let joinedRoomId = null
-  let joinedRole = null
-socket.on("join-room", ({ roomId, role }) => {
-    if (!roomId || (role !== "host" && role !== "viewer")) {
-      socket.emit("join-error", { message: "Parametros invalidos." })
-      return
-    }
-if (role === "host" && !socket.request.session?.authenticated) {
-      socket.emit("join-error", {
-        message: "Sessao expirada. Faca login novamente.",
-      })
-      return
-    }
-const room = getRoom(roomId)
-if (role === "host") {
-      room.hostId = socket.id
-      joinedRoomId = roomId
-      joinedRole = "host"
-      socket.join(roomId)
-      socket.emit("room-ready", { roomId, viewerCount: room.viewers.size })
-      return
-    }
-if (!room.hostId) {
-      socket.emit("join-error", {
-        message: "Nenhuma transmissão ativa para este link.",
-      })
-      return
-    }
-room.viewers.add(socket.id)
-    joinedRoomId = roomId
-    joinedRole = "viewer"
-    socket.join(roomId)
-io.to(room.hostId).emit("viewer-joined", { viewerId: socket.id })
-    socket.emit("joined-as-viewer", { hostId: room.hostId })
-  })
-socket.on("signal", ({ to, data }) => {
-    if (!to || !data) return
-    io.to(to).emit("signal", { from: socket.id, data })
-  })
-socket.on("disconnect", () => {
-    if (!joinedRoomId) return
-    const room = rooms.get(joinedRoomId)
-    if (!room) return
-if (joinedRole === "host" && room.hostId === socket.id) {
-      io.to(joinedRoomId).emit("host-left")
-      rooms.delete(joinedRoomId)
-    } else if (joinedRole === "viewer") {
-      room.viewers.delete(socket.id)
-      if (room.hostId) {
-        io.to(room.hostId).emit("viewer-left", { viewerId: socket.id })
-      }
-      if (room.viewers.size === 0 && !room.hostId) {
-        rooms.delete(joinedRoomId)
-      }
+
+function requireApiAuth(req, res, next) {
+  if (isAuthenticated(req)) return next()
+  return res.status(401).json({ error: "Sessão expirada. Faça login novamente." })
+}
+
+function requirePageAuth(req, res, next) {
+  if (isAuthenticated(req)) return next()
+  return res.redirect(302, `/login.html?next=${encodeURIComponent(req.originalUrl)}`)
+}
+
+function setCacheHeaders(res, filePath) {
+  const ext = path.extname(filePath).toLowerCase()
+  if (ext === ".html") res.setHeader("Cache-Control", "no-store")
+  else if (ext === ".css" || ext === ".js") res.setHeader("Cache-Control", "no-cache")
+  else res.setHeader("Cache-Control", "public, max-age=86400")
+}
+
+function sendPage(res, file, status = 200) {
+  res.status(status)
+  res.setHeader("Cache-Control", "no-store")
+  res.sendFile(path.join(PUBLIC_DIR, file), { cacheControl: false, dotfiles: "deny" }, (err) => {
+    if (err && !res.headersSent) {
+      res.status(status === 200 ? 404 : status).type("text/plain; charset=utf-8").send("Página não encontrada.")
     }
   })
+}
+
+// ---------- API ----------
+
+const api = express.Router()
+
+api.use(express.json({ limit: "10kb" }))
+
+// Bloqueia escritas vindas de outros sites (defesa extra além do SameSite=Lax).
+api.use((req, res, next) => {
+  if (req.method !== "GET" && req.method !== "HEAD" && req.get("sec-fetch-site") === "cross-site") {
+    return res.status(403).json({ error: "Requisição não permitida." })
+  }
+  return next()
 })
-server.listen(PORT, () => {
-  console.log(`DoomTransmit rodando em http://localhost:${PORT}`)
+
+const loginLimiter = new FailureLimiter({ max: LOGIN_MAX_FAILURES, windowMs: LOGIN_WINDOW_MS })
+let hashChecksInFlight = 0
+
+function formatWait(seconds) {
+  if (seconds < 60) return `${seconds} segundo${seconds === 1 ? "" : "s"}`
+  const minutes = Math.ceil(seconds / 60)
+  return `${minutes} minuto${minutes === 1 ? "" : "s"}`
+}
+
+api.post("/login", async (req, res, next) => {
+  try {
+    const body = isPlainObject(req.body) ? req.body : {}
+    const { password } = body
+    const username = typeof body.username === "string" ? body.username.trim() : null
+    if (
+      !username ||
+      typeof password !== "string" ||
+      !password ||
+      username.length > 128 ||
+      password.length > 1024
+    ) {
+      return res.status(400).json({ error: "Informe usuário e senha." })
+    }
+
+    const ipKey = `ip:${req.ip}`
+    const userKey = `user:${username.toLowerCase()}`
+    const retryAfter = Math.max(loginLimiter.retryAfter(ipKey), loginLimiter.retryAfter(userKey))
+    if (retryAfter > 0) {
+      res.setHeader("Retry-After", String(retryAfter))
+      return res.status(429).json({
+        error: `Muitas tentativas de login. Tente novamente em ${formatWait(retryAfter)}.`,
+        retryAfter,
+      })
+    }
+
+    if (authenticator.hasHashed && hashChecksInFlight >= MAX_CONCURRENT_HASH_CHECKS) {
+      res.setHeader("Retry-After", "2")
+      return res.status(429).json({ error: "Servidor ocupado. Tente novamente em instantes.", retryAfter: 2 })
+    }
+
+    // Reserva a tentativa ANTES de verificar: requisições em paralelo não
+    // conseguem passar do limite enquanto a verificação (scrypt) está rodando.
+    loginLimiter.fail(ipKey)
+    loginLimiter.fail(userKey)
+
+    let matched
+    hashChecksInFlight += 1
+    try {
+      matched = await authenticator.verify(username, password)
+    } finally {
+      hashChecksInFlight -= 1
+    }
+    if (!matched) {
+      // Não registra o usuário digitado: muita gente digita a senha no campo errado.
+      console.warn(`[login] falha de autenticação (ip ${req.ip})`)
+      return res.status(401).json({ error: "Usuário ou senha inválidos." })
+    }
+
+    loginLimiter.release(ipKey)
+    loginLimiter.reset(userKey)
+    return req.session.regenerate((err) => {
+      if (err) return next(err)
+      req.session.authenticated = true
+      req.session.username = matched
+      req.session.loginAt = Date.now()
+      return req.session.save((saveErr) => {
+        if (saveErr) return next(saveErr)
+        console.log(`[login] ${matched} entrou (ip ${req.ip})`)
+        return res.json({ ok: true, username: matched })
+      })
+    })
+  } catch (error) {
+    return next(error)
+  }
+})
+
+api.post("/logout", (req, res) => {
+  const finish = () => {
+    res.clearCookie(COOKIE_NAME, {
+      path: "/",
+      httpOnly: true,
+      sameSite: "lax",
+      secure: config.cookieSecure,
+    })
+    res.json({ ok: true })
+  }
+  if (!req.session) return finish()
+  try {
+    roomManager.onSessionEnded(req.sessionID)
+  } catch (error) {
+    console.error("[logout] erro ao revogar o transmissor:", error)
+  }
+  return req.session.destroy(() => finish())
+})
+
+function sessionInfo(req, res) {
+  res.setHeader("Cache-Control", "no-store")
+  const authenticated = isAuthenticated(req)
+  const username = authenticated ? req.session.username : null
+  const channel = username ? channels.channelOf(username) : null
+  res.json({ authenticated, username, channel, link: channel ? channelPath(channel) : null })
+}
+api.get("/session", sessionInfo)
+api.get("/me", sessionInfo)
+
+api.get("/config", (req, res) => {
+  res.setHeader("Cache-Control", "no-store")
+  res.json({ reactions: REACTION_EMOJIS })
+})
+
+// Canal do usuário logado (estado ao vivo, título, espectadores).
+api.get("/channels/mine", requireApiAuth, (req, res) => {
+  res.setHeader("Cache-Control", "no-store")
+  const channel = channels.channelOf(req.session.username)
+  const info = channel ? roomManager.getChannelInfo(channel) : null
+  if (!info) return res.status(404).json({ error: "Sua conta não tem um canal configurado." })
+  return res.json(info)
+})
+
+// Outras contas ao vivo agora (o próprio canal não entra na lista).
+api.get("/channels/live", requireApiAuth, (req, res) => {
+  res.setHeader("Cache-Control", "no-store")
+  res.json({ channels: roomManager.listLive({ excludeOwner: req.session.username }) })
+})
+
+// Público: dados do canal para o portão do espectador.
+api.get("/channels/:channel/public", (req, res) => {
+  res.setHeader("Cache-Control", "no-store")
+  const info = roomManager.getChannelInfo(req.params.channel)
+  if (!info) return res.status(404).json({ error: "Canal não encontrado." })
+  const { channel, owner, live, title, viewerCount, startedAt } = info
+  return res.json({ channel, owner, live, title, viewerCount, startedAt })
+})
+
+// Encerra a transmissão do próprio canal pelo HTTP (fallback quando o socket do transmissor está caído).
+api.delete("/channels/:channel/live", requireApiAuth, (req, res) => {
+  const result = roomManager.endBroadcastByOwner(req.params.channel, req.session.username)
+  if (result.error) return res.status(result.status).json({ error: result.error })
+  return res.json({ ok: true })
+})
+
+api.use((req, res) => {
+  res.status(404).json({ error: "Rota não encontrada." })
+})
+
+app.use("/api", api)
+
+// ---------- páginas ----------
+
+app.get("/healthz", (req, res) => {
+  res.setHeader("Cache-Control", "no-store")
+  res.json({ ok: true, uptime: Math.round(process.uptime()), rooms: roomManager.size, live: roomManager.liveCount })
+})
+
+// Páginas que exigem login. A checagem usa o caminho decodificado e
+// normalizado (o mesmo que o express.static resolve), para que variações como
+// "/%68ost.html", "//" ou "/js/../host.html" não escapem do redirecionamento.
+const PROTECTED_PAGES = new Set(["/", "/index.html", "/host.html"])
+app.use((req, res, next) => {
+  if (req.method !== "GET" && req.method !== "HEAD") return next()
+  let decoded
+  try {
+    decoded = decodeURIComponent(req.path)
+  } catch {
+    return sendPage(res, "404.html", 404)
+  }
+  const normalized = path.posix.normalize(decoded.replace(/\\/g, "/")).replace(/\/+$/, "").toLowerCase() || "/"
+  if (PROTECTED_PAGES.has(normalized)) return requirePageAuth(req, res, next)
+  return next()
+})
+
+app.get("/login.html", (req, res, next) => {
+  if (isAuthenticated(req)) return res.redirect(302, "/")
+  return next()
+})
+
+// Link fixo do canal: /w/<usuario>. Maiúsculas redirecionam para a forma canônica.
+// Canal desconhecido (ou link antigo de sala aleatória): a página do espectador
+// é servida mesmo assim (com 404) e mostra "Canal não encontrado".
+app.get("/w/:channel", (req, res) => {
+  const canonical = channels.resolve(req.params.channel)
+  if (!canonical) return sendPage(res, "view.html", 404)
+  if (canonical !== req.params.channel || req.path !== channelPath(canonical)) {
+    const query = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : ""
+    return res.redirect(301, channelPath(canonical) + query)
+  }
+  return sendPage(res, "view.html")
+})
+
+app.use(
+  express.static(PUBLIC_DIR, {
+    index: "index.html",
+    dotfiles: "ignore",
+    etag: true,
+    lastModified: true,
+    cacheControl: false,
+    setHeaders: setCacheHeaders,
+  }),
+)
+
+app.use((req, res) => {
+  if (req.method === "GET" || req.method === "HEAD") return sendPage(res, "404.html", 404)
+  return res.status(404).type("text/plain; charset=utf-8").send("Não encontrado.")
+})
+
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  const isApi = req.originalUrl.startsWith("/api/")
+  let status = err.status || err.statusCode || 500
+  let message = "Erro interno do servidor."
+  if (err.type === "entity.parse.failed") {
+    status = 400
+    message = "JSON inválido."
+  } else if (err.type === "entity.too.large") {
+    status = 413
+    message = "Requisição grande demais."
+  } else if (status < 500) {
+    message = "Requisição inválida."
+  }
+  if (status >= 500) console.error("[http] erro:", err)
+  if (res.headersSent) return undefined
+  if (isApi) return res.status(status).json({ error: message })
+  return res.status(status).type("text/plain; charset=utf-8").send(message)
+})
+
+// ---------- Socket.IO ----------
+
+const io = new Server(server, { maxHttpBufferSize: 1e5 })
+io.engine.use(sessionMiddleware)
+
+/** Recarrega a sessão do socket (respeita logout/expiração) e devolve o usuário. */
+function getSessionUsername(socket) {
+  return new Promise((resolve) => {
+    const sess = socket.request.session
+    if (!sess || typeof sess.reload !== "function") return resolve(null)
+    return sess.reload((err) => {
+      if (err) return resolve(null)
+      const current = socket.request.session
+      return resolve(current && current.authenticated && typeof current.username === "string" ? current.username : null)
+    })
+  })
+}
+
+const roomManager = createRoomManager({
+  io,
+  config,
+  directory: channels,
+  getSessionUsername,
+  getClientIp,
+  hostTokens: createHostTokens(config.sessionSecret),
+  livekit,
+})
+
+// ---------- start / shutdown ----------
+
+server.listen(config.port, () => {
+  console.log(`DoomTransmit rodando em http://localhost:${config.port} (${config.nodeEnv})`)
+})
+
+let shuttingDown = false
+function shutdown(signal) {
+  if (shuttingDown) return
+  shuttingDown = true
+  console.log(`${signal} recebido; encerrando...`)
+  try {
+    roomManager.notifyShutdown()
+  } catch (error) {
+    console.error("Erro ao avisar as salas:", error)
+  }
+  // Dá um instante para as mensagens "room:ended" saírem antes de fechar.
+  setTimeout(() => {
+    io.close(() => process.exit(0))
+    server.closeAllConnections?.()
+  }, 300)
+  setTimeout(() => process.exit(0), 5000).unref()
+}
+
+process.on("SIGTERM", () => shutdown("SIGTERM"))
+process.on("SIGINT", () => shutdown("SIGINT"))
+process.on("unhandledRejection", (reason) => console.error("Promise rejeitada sem tratamento:", reason))
+process.on("uncaughtException", (error) => {
+  console.error("Exceção não tratada:", error)
+  process.exit(1)
 })

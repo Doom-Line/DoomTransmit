@@ -4,5 +4,17 @@
 }
 
 {$DOMAIN} {
-	reverse_proxy app:3000
+	encode zstd gzip
+
+	# Sinalização do LiveKit (WebSocket /rtc, /rtc/v1, /rtc/validate) no mesmo domínio:
+	# o navegador conecta em wss://DOMINIO/rtc. A API Twirp (/twirp) NÃO é exposta:
+	# o app a chama direto em http://livekit:7880 pela rede interna do Docker.
+	@livekit path /rtc /rtc/*
+	handle @livekit {
+		reverse_proxy livekit:7880
+	}
+
+	handle {
+		reverse_proxy app:3000
+	}
 }

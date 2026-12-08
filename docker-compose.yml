@@ -3,14 +3,85 @@ services:
     build: .
     container_name: doomtransmit-app
     restart: unless-stopped
+    # Todas as variáveis do .env (AUTH_USERS, SESSION_SECRET, LIVEKIT_API_*, ...) vão para o app.
+    env_file:
+      - .env
     environment:
       - PORT=3000
       - NODE_ENV=production
-      - SESSION_SECRET=${SESSION_SECRET}
+      # API interna do LiveKit (remover espectador / encerrar transmissão). Não sai da rede do Docker.
+      - LIVEKIT_INTERNAL_URL=http://livekit:7880
     expose:
       - "3000"
     networks:
       - default
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Servidor de mídia (SFU). O transmissor envia UMA cópia do vídeo e o LiveKit
+  # repassa para cada espectador (sem recodificar: 1 vCPU dá conta).
+  # A sinalização (porta 7880) só é acessada pelo Caddy (/rtc e /twirp no mesmo domínio);
+  # a mídia usa as portas abaixo, publicadas direto no IP do servidor.
+  livekit:
+    image: livekit/livekit-server:v1.9.11
+    container_name: doomtransmit-livekit
+    restart: unless-stopped
+    environment:
+      # Chave e segredo da API (os mesmos que o app usa para assinar os tokens).
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?defina LIVEKIT_API_KEY no .env}: ${LIVEKIT_API_SECRET:?defina LIVEKIT_API_SECRET no .env}"
+      # Configuração do LiveKit (YAML). node_ip = IPv4 público do servidor, anunciado aos navegadores.
+      LIVEKIT_CONFIG: |
+        port: 7880
+        rtc:
+          tcp_port: 7881
+          udp_port: 7882
+          use_external_ip: false
+          node_ip: ${LIVEKIT_NODE_IP:?defina LIVEKIT_NODE_IP (IPv4 público do servidor) no .env}
+        turn:
+          enabled: true
+          domain: ${DOMAIN}
+          udp_port: 3478
+          tls_port: 0
+          # Portas de relay do TURN (cada cliente que usa TURN ocupa uma). Faixa pequena
+          # e publicada abaixo: fora do modo host, portas não publicadas não chegam ao container.
+          relay_range_start: 30000
+          relay_range_end: 30009
+        room:
+          empty_timeout: 300
+          departure_timeout: 20
+        logging:
+          level: info
+    expose:
+      - "7880"
+    ports:
+      - "7881:7881/tcp" # ICE/TCP (quando UDP é bloqueado)
+      - "7882:7882/udp" # ICE/UDP (toda a mídia em uma porta só)
+      - "3478:3478/udp" # TURN/UDP embutido
+      - "0.0.0.0:30000-30009:30000-30009/udp" # relay do TURN (só IPv4: o node_ip é IPv4)
+    networks:
+      - default
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   caddy:
     image: caddy:2-alpine
@@ -27,7 +98,15 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
-      - app
+      app:
+        condition: service_healthy
+      livekit:
+        condition: service_started
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   caddy_data:

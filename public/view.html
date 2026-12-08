@@ -2,26 +2,232 @@
 <html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>DoomTransmit - Assistindo</title>
-    <link rel="icon" href="/favicon.ico" type="image/x-icon" />
-    <link rel="stylesheet" href="/style.css?v=20260817" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#08080b" />
+    <meta name="robots" content="noindex" />
+    <meta name="description" content="Assista a uma transmissão ao vivo no DoomTransmit, direto do navegador." />
+    <title>Assistir · DoomTransmit</title>
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/css/style.css" />
+    <script defer src="/socket.io/socket.io.js"></script>
+    <script defer src="/vendor/livekit-client.umd.js"></script>
+    <script defer src="/js/common.js"></script>
+    <script defer src="/js/view.js"></script>
   </head>
   <body>
-    <main class="card view-layout">
-      <h1 style="font-size: 22px">Assistindo transmissão</h1>
-      <div class="status">
-        <span id="statusDot" class="dot"></span
-        ><span id="statusText">Conectando...</span>
+    <a class="skip-link" href="#main">Pular para o conteúdo</a>
+
+    <header class="topbar">
+      <div class="topbar__title">
+        <span class="brand">
+          <span class="brand-mark i" data-icon="logo"></span>
+          <span class="brand-name brand-name--collapse">Doom<span>Transmit</span></span>
+        </span>
+        <span class="topbar__divider" aria-hidden="true"></span>
+        <span class="topbar__room" id="topTitle">Transmissão</span>
       </div>
+      <div class="topbar__actions">
+        <span id="statusPill" class="pill" role="status" aria-live="polite">
+          <span class="dot" id="statusDot"></span>
+          <span id="statusText">Pronto</span>
+        </span>
+      </div>
+    </header>
 
-      <video id="remoteVideo" autoplay playsinline controls></video>
-      <p id="emptyMsg" class="center-msg" style="display: none">
-        A transmissão ainda não comecou ou foi encerrada.
-      </p>
+    <main id="main">
+      <!-- Portão de entrada (o clique em "Assistir" libera o áudio) ---------- -->
+      <section id="gateView" class="page-center" aria-labelledby="gateTitle">
+        <div class="card card--enter gate">
+          <div class="gate__hero">
+            <span class="gate__play"><span class="i" data-icon="play"></span></span>
+            <span class="eyebrow">Você foi convidado</span>
+            <h1 id="gateTitle" class="gradient-text">Assistir transmissão ao vivo</h1>
+            <p class="muted">Escolha como quer aparecer no chat e clique em Assistir.</p>
+            <span class="gate__code" id="gateCode"></span>
+          </div>
+
+          <div id="gateInvalid" class="notice notice--warn" role="alert" hidden>
+            <span class="i" data-icon="alert"></span>
+            <p>
+              <strong>Link inválido.</strong>
+              Confira se o endereço foi copiado inteiro ou peça um novo link ao transmissor.
+            </p>
+          </div>
+
+          <div id="gateNotFound" class="notice notice--warn" role="alert" hidden>
+            <span class="i" data-icon="alert"></span>
+            <div>
+              <p>
+                <strong>Canal não encontrado.</strong>
+                Confira se o link está certo (o formato é /w/nome-da-conta).
+              </p>
+              <button type="button" class="btn btn-secondary btn-sm" id="gateRetryBtn">
+                <span class="i" data-icon="refresh"></span>
+                Tentar novamente
+              </button>
+            </div>
+          </div>
+
+          <form id="gateForm" class="auth-form" novalidate>
+            <div class="field">
+              <label for="nameInput">Seu nome</label>
+              <input
+                id="nameInput"
+                class="input"
+                type="text"
+                maxlength="32"
+                autocomplete="nickname"
+                placeholder="Espectador"
+                spellcheck="false"
+                aria-describedby="nameHint"
+              />
+              <span class="field__hint" id="nameHint">Aparece no chat e na lista do transmissor.</span>
+            </div>
+            <button type="submit" id="watchBtn" class="btn btn-primary btn-lg btn-block">
+              <span class="i" data-icon="play"></span>
+              Assistir
+            </button>
+          </form>
+
+          <p class="auth-foot">Assista direto no navegador, sem instalar nada.</p>
+        </div>
+      </section>
+
+      <!-- Player ------------------------------------------------------------ -->
+      <section id="playerView" class="watch" aria-label="Transmissão" hidden>
+        <div class="watch__main">
+          <div class="player" id="player" tabindex="-1">
+            <video id="video" playsinline autoplay aria-label="Vídeo da transmissão"></video>
+
+            <div class="reaction-layer" id="reactionLayer" aria-hidden="true"></div>
+
+            <div class="player__top">
+              <span class="live-badge live-badge--off" id="liveBadge"><span class="dot"></span><span id="liveBadgeText">CONECTANDO</span></span>
+              <span class="badge" aria-label="Espectadores"><span class="i" data-icon="eye"></span><span id="viewerBadge">0</span></span>
+              <span class="player__title" id="playerTitle"></span>
+            </div>
+
+            <div class="player-state" id="playerState" role="status" aria-live="polite">
+              <span class="spinner spinner--lg" id="stateSpinner" aria-hidden="true"></span>
+              <span class="state-icon" id="stateIcon" hidden><span class="i" data-icon="tv"></span></span>
+              <h2 class="player-state__title" id="stateTitle">Conectando…</h2>
+              <p class="player-state__countdown" id="stateCountdown" role="timer" aria-live="off" hidden></p>
+              <p class="player-state__text" id="stateText"></p>
+              <div class="player-state__actions">
+                <button type="button" class="btn btn-primary" id="stateRetryBtn" hidden>
+                  <span class="i" data-icon="refresh"></span>
+                  Tentar novamente
+                </button>
+              </div>
+            </div>
+
+            <div class="player-banner" id="hostBanner" role="status" hidden>
+              <span class="i" data-icon="refresh"></span>
+              <span id="hostBannerText">O transmissor está reconectando…</span>
+              <span id="hostBannerCount" class="player-banner__count" aria-hidden="true"></span>
+            </div>
+
+            <div class="player-banner player-banner--info" id="statusBanner" role="status" hidden>
+              <span class="i" data-icon="pause"></span>
+              <span>Transmissão pausada pelo transmissor</span>
+            </div>
+
+            <button type="button" class="btn btn-primary unmute-btn" id="unmuteBtn" hidden>
+              <span class="i" data-icon="volume-x"></span>
+              Clique para ativar o som
+            </button>
+
+            <div class="player-stats" id="statsOverlay" hidden>
+              <dl>
+                <dt>Resolução</dt><dd id="stRes">-</dd>
+                <dt>Quadros/s</dt><dd id="stFps">-</dd>
+                <dt>Taxa de bits</dt><dd id="stBitrate">-</dd>
+                <dt>Perda de pacotes</dt><dd id="stLoss">-</dd>
+                <dt>Jitter</dt><dd id="stJitter">-</dd>
+                <dt>Camada</dt><dd id="stLayer">-</dd>
+                <dt>Codec</dt><dd id="stCodec">-</dd>
+                <dt>Conexão</dt><dd id="stConn">-</dd>
+              </dl>
+            </div>
+
+            <div class="player__controls" id="controls" role="group" aria-label="Controles do player">
+              <button type="button" class="ctrl-btn" id="playBtn" aria-label="Pausar" title="Pausar">
+                <span class="i" data-icon="pause"></span>
+              </button>
+              <button type="button" class="ctrl-btn" id="muteBtn" aria-label="Silenciar (m)" title="Silenciar (m)">
+                <span class="i" data-icon="volume"></span>
+              </button>
+              <input type="range" class="volume" id="volume" min="0" max="1" step="0.05" value="1" aria-label="Volume" />
+              <span class="player__live" id="liveLabel" hidden><span class="dot dot--red"></span><span>AO VIVO</span></span>
+              <span class="spacer"></span>
+              <button type="button" class="ctrl-btn" id="statsBtn" aria-pressed="false" aria-label="Estatísticas da conexão" title="Estatísticas">
+                <span class="i" data-icon="activity"></span>
+              </button>
+              <button type="button" class="ctrl-btn" id="pipBtn" aria-pressed="false" aria-label="Picture-in-Picture" title="Picture-in-Picture" hidden>
+                <span class="i" data-icon="pip"></span>
+              </button>
+              <button type="button" class="ctrl-btn ctrl-hide-sm" id="theaterBtn" aria-pressed="false" aria-label="Modo teatro (t)" title="Modo teatro (t)">
+                <span class="i" data-icon="theater"></span>
+              </button>
+              <button type="button" class="ctrl-btn" id="fullscreenBtn" aria-label="Tela cheia (f)" title="Tela cheia (f)">
+                <span class="i" data-icon="maximize"></span>
+              </button>
+            </div>
+          </div>
+
+          <div class="watch__info">
+            <div class="watch__title">
+              <h1 id="roomTitle">Transmissão</h1>
+              <div class="watch__meta">
+                <span><span class="i" data-icon="users"></span><span id="viewerCountText">0 espectadores</span></span>
+                <span id="uptimeWrap" hidden><span class="i" data-icon="clock"></span><span id="uptimeText">00:00</span></span>
+                <span class="kbd-hint ctrl-hide-sm">
+                  Atalhos: <kbd>F</kbd> tela cheia · <kbd>M</kbd> som · <kbd>T</kbd> teatro · <kbd>C</kbd> chat
+                </span>
+              </div>
+            </div>
+            <div class="reaction-bar" id="reactionBar" role="group" aria-label="Reações"></div>
+          </div>
+        </div>
+
+        <aside class="watch__side">
+          <section class="panel chat chat-panel" id="chatPanel" aria-labelledby="chatTitle">
+            <div class="panel__header">
+              <h2 class="panel__title" id="chatTitle">
+                <span class="i" data-icon="chat"></span>
+                Chat
+                <span class="count-chip unread" id="unread" aria-label="Mensagens não lidas"></span>
+              </h2>
+              <span class="spacer"></span>
+              <button
+                type="button"
+                class="btn btn-ghost btn-icon btn-sm chat-toggle"
+                id="chatToggle"
+                aria-expanded="true"
+                aria-controls="chatBody"
+                aria-label="Recolher chat (c)"
+                title="Recolher chat (c)"
+              >
+                <span class="i" data-icon="chevron-down"></span>
+              </button>
+            </div>
+            <div class="chat-panel__body" id="chatBody">
+              <ol class="chat__log" id="chatLog" aria-live="polite" aria-relevant="additions" tabindex="0" aria-label="Mensagens do chat"></ol>
+              <p class="chat__empty" id="chatEmpty">Nenhuma mensagem ainda. Diga oi!</p>
+              <form class="chat__form" id="chatForm" autocomplete="off">
+                <label for="chatInput" class="sr-only">Mensagem</label>
+                <input id="chatInput" class="input" type="text" maxlength="500" />
+                <span class="chat__counter" id="chatCounter" aria-live="polite"></span>
+                <button type="submit" class="btn btn-primary chat__send" aria-label="Enviar mensagem">
+                  <span class="i" data-icon="send"></span>
+                </button>
+              </form>
+            </div>
+          </section>
+        </aside>
+      </section>
     </main>
-
-    <script src="/socket.io/socket.io.js"></script>
-    <script src="view.js"></script>
   </body>
 </html>

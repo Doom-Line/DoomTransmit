@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 40" preserveAspectRatio="none">
+  <!-- Pincelada curta de nanquim laranja (marca decorativa). Estática. -->
+  <defs>
+    <filter id="brush" filterUnits="userSpaceOnUse" x="0" y="0" width="240" height="40" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.006 0.45" numOctaves="3" seed="6" result="bristle"/>
+      <feColorMatrix in="bristle" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  -4.2 0 0 0 2.9" result="bristleA"/>
+      <feTurbulence type="fractalNoise" baseFrequency="0.05" numOctaves="3" seed="12" result="warp"/>
+      <feDisplacementMap in="SourceGraphic" in2="warp" scale="7" xChannelSelector="R" yChannelSelector="G" result="ragged"/>
+      <feComposite in="ragged" in2="bristleA" operator="in"/>
+    </filter>
+  </defs>
+  <path d="M8 22C50 9 130 7 232 12L227 27C150 29 80 32 12 34Z" fill="#ff6a2b" filter="url(#brush)"/>
+</svg>
