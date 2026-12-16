@@ -12,7 +12,7 @@ const { loadConfig } = require("./src/config")
 const { FailureLimiter } = require("./src/auth")
 const { openUserStore } = require("./src/users")
 const { createAccountRouter, sendAvatar } = require("./src/account")
-const { PruningMemoryStore } = require("./src/session-store")
+const { SqliteSessionStore } = require("./src/session-store")
 const { createHostTokens } = require("./src/host-token")
 const { createRoomManager } = require("./src/rooms")
 const { createLiveKit } = require("./src/livekit")
@@ -109,7 +109,7 @@ function getClientIp(rawReq) {
 }
 
 const sessionMiddleware = session({
-  store: new PruningMemoryStore(),
+  store: new SqliteSessionStore({ dataDir: config.dataDir }),
   secret: config.sessionSecret,
   name: COOKIE_NAME,
   resave: false,
@@ -119,7 +119,7 @@ const sessionMiddleware = session({
     httpOnly: true,
     sameSite: "lax",
     secure: config.cookieSecure,
-    maxAge: 12 * 60 * 60 * 1000,
+    maxAge: 7 * 24 * 60 * 60 * 1000, // 7 dias sem uso
   },
 })
 

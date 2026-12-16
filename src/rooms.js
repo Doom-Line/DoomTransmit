@@ -216,7 +216,7 @@ function createRoomManager({
   }
 
   function publicViewers(room) {
-    return Array.from(room.viewers.values(), (v) => ({ id: v.id, name: v.name, mediaId: v.mediaId }))
+    return Array.from(room.viewers.values(), (v) => ({ id: v.id, name: v.name, mediaId: v.mediaId, channel: v.channel }))
   }
 
   /** Estado público de um canal (portão do espectador, painel). null se o canal não existe. */
@@ -277,7 +277,7 @@ function createRoomManager({
   }
 
   function publicPending(room) {
-    return Array.from(room.pending.values(), (v) => ({ id: v.id, name: v.name }))
+    return Array.from(room.pending.values(), (v) => ({ id: v.id, name: v.name, channel: v.channel }))
   }
 
   function admissionPayload(room, viewer) {
@@ -310,7 +310,7 @@ function createRoomManager({
     socket.data.role = "viewer"
     if (room.hostSocketId) {
       io.to(room.hostSocketId).emit("viewer:joined", {
-        viewer: { id: viewer.id, name: viewer.name, mediaId: viewer.mediaId },
+        viewer: { id: viewer.id, name: viewer.name, mediaId: viewer.mediaId, channel: viewer.channel },
       })
     }
     emitViewerCount(room)
@@ -649,9 +649,12 @@ function createRoomManager({
     return ack({ ok: true, title })
   }
 
-  function onViewerJoin(socket, payload, ack) {
+  async function onViewerJoin(socket, payload, ack) {
     if (!isPlainObject(payload)) return ack({ ok: false, error: MSG.notFound, code: "not-found" })
     if (!socket.data.joinLimiter()) return ack({ ok: false, error: MSG.joinRate, code: "rate-limited" })
+    // Quem está logado entra com o nome da conta, não com o que o navegador mandar.
+    const account = await getSessionUsername(socket)
+    if (!socket.connected) return undefined
     const link = resolveLink(payload.channel)
     if (!link) return ack({ ok: false, error: MSG.notFound, code: "not-found" })
     const { channel } = link
@@ -677,10 +680,12 @@ function createRoomManager({
 
     const viewer = {
       id: socket.id,
-      name: sanitizeName(payload.name),
+      name: sanitizeName(account || payload.name),
       mediaId: media.identity,
       mediaKey: media.mediaKey,
       pass,
+      // Canal de quem está logado: é por ele que o estúdio mostra a foto da conta.
+      channel: account ? directory.channelOf(account) : null,
     }
     socket.data.name = viewer.name
     socket.data.mediaId = media.identity
@@ -697,7 +702,7 @@ function createRoomManager({
     room.pending.set(socket.id, viewer)
     socket.data.channel = room.id
     socket.data.role = "pending"
-    if (room.hostSocketId) io.to(room.hostSocketId).emit("request:new", { viewer: { id: viewer.id, name: viewer.name } })
+    if (room.hostSocketId) io.to(room.hostSocketId).emit("request:new", { viewer: { id: viewer.id, name: viewer.name, channel: viewer.channel } })
     // Nada sobre a transmissão além de "está no ar" antes de o transmissor aceitar.
     return ack({
       ok: true,

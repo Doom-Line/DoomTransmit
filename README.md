@@ -86,7 +86,7 @@ src/
   auth.js               # parser do AUTH_USERS, verificação de senha (texto/scrypt), limite de tentativas
   rooms.js              # canais em memória + eventos do Socket.IO (presença, chat, reações, tokens de mídia)
   livekit.js            # tokens JWT do LiveKit (HS256, sem dependências) + RoomService (remover participante)
-  session-store.js      # store de sessões em memória com limpeza automática
+  session-store.js      # sessões em SQLite (sessions.db), com limpeza automática
   util.js               # validações e utilitários compartilhados
 scripts/
   hash-password.js      # gera hash scrypt para usar no AUTH_USERS
@@ -236,7 +236,7 @@ O `.env` é entregue ao app via `env_file` — ele **não** é copiado para a im
 | ---------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------- |
 | `DOMAIN`               | —                      | Domínio público usado pelo Caddy para emitir o certificado HTTPS.                                               |
 | `EMAIL`                | —                      | E-mail para registro no Let's Encrypt.                                                                          |
-| `SESSION_SECRET`       | aleatório (com aviso)  | String aleatória para assinar o cookie de sessão (`openssl rand -hex 32`). Sem ela, as sessões caem a cada reinício. |
+| `SESSION_SECRET`       | aleatório (com aviso)  | String aleatória para assinar o cookie de sessão (`openssl rand -hex 32`). Sem ela, as sessões caem a cada reinício (com ela, ficam salvas em `sessions.db`). |
 | `AUTH_USERS`           | —                      | Contas no formato `'usuario:senha,usuario2:senha2'` (senha pode ser `scrypt$...`).                              |
 | `PORT`                 | `3000`                 | Porta interna do servidor Node (fixada em `3000` no `docker-compose.yml`).                                      |
 | `NODE_ENV`             | `development`          | `production` no `docker-compose.yml`.                                                                           |

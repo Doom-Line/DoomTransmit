@@ -53,15 +53,16 @@
     $("#otpDisableForm").hidden = !account.otp
   }
 
-  /** Recorta o centro, reduz para 256×256 e envia como JPEG. */
+  /** Corta o quadrado central, reduz para no máximo 600×600 e envia como JPEG. */
   async function uploadPhoto(file) {
     const bitmap = await createImageBitmap(file)
     const side = Math.min(bitmap.width, bitmap.height)
     const canvas = document.createElement("canvas")
-    canvas.width = canvas.height = 256
+    const size = Math.min(side, 600) // foto menor não é ampliada
+    canvas.width = canvas.height = size
     canvas
       .getContext("2d")
-      .drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, 256, 256)
+      .drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, size, size)
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85))
     const res = await fetch("/api/account/avatar", { method: "PUT", headers: { "Content-Type": "image/jpeg" }, body: blob })
     if (res.status === 401) return goToLogin()

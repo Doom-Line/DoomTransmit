@@ -99,6 +99,8 @@
 
   const state = {
     name: "Espectador",
+    /** Nome da conta, quando quem assiste está logado. */
+    account: "",
     socket: null,
     joined: false,
     everJoined: false,
@@ -1350,8 +1352,8 @@
   function startWatching(event) {
     event.preventDefault()
     const typed = sanitizeName(dom.nameInput.value)
-    state.name = typed || "Espectador"
-    if (typed) store.set("dt-name", typed)
+    state.name = state.account || typed || "Espectador"
+    if (typed && !state.account) store.set("dt-name", typed)
 
     dom.gateView.hidden = true
     dom.playerView.hidden = false
@@ -1399,6 +1401,22 @@
     dom.gateRetryBtn.addEventListener("click", () => window.location.reload())
     loadRoomInfo()
     loadOwnerPhoto()
+    loadAccount()
+  }
+
+  /** Logado: usa o nome da conta e não pede um nome de convidado. */
+  async function loadAccount() {
+    try {
+      const session = await api("/api/session", { timeout: 6000 })
+      if (!session.authenticated || state.socket) return
+      state.account = session.username
+      $("#accountName strong").textContent = session.username
+      $("#accountName").hidden = false
+      $("#nameField").hidden = true
+      $("#watchBtn").focus()
+    } catch {
+      /* sem sessão: segue como convidado */
+    }
   }
 
   function loadOwnerPhoto() {

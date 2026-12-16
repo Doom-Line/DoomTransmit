@@ -1089,6 +1089,20 @@
   /* Espectadores (lista vem do Socket.IO; o estado do vídeo, do LiveKit) */
   /* ------------------------------------------------------------------ */
 
+  /** Avatar do espectador: a foto da conta, se estiver logado e tiver; senão a inicial. */
+  function viewerAvatar(name, accountChannel) {
+    const avatar = el("span", { className: "avatar", text: initials(name), attrs: { "aria-hidden": "true" } })
+    avatar.style.setProperty("--hue", String(hueFor(name)))
+    if (typeof accountChannel === "string" && accountChannel) {
+      const photo = new Image()
+      photo.className = "avatar__photo"
+      photo.alt = ""
+      photo.onload = () => avatar.replaceChildren(photo)
+      photo.src = `/api/channels/${encodeURIComponent(accountChannel)}/avatar`
+    }
+    return avatar
+  }
+
   function addViewer(viewer) {
     if (!viewer || typeof viewer.id !== "string") return null
     const existing = state.viewers.get(viewer.id)
@@ -1097,6 +1111,7 @@
       id: viewer.id,
       name: sanitizeName(viewer.name) || "Espectador",
       mediaId: typeof viewer.mediaId === "string" ? viewer.mediaId : null,
+      channel: viewer.channel,
       row: null,
       avatarEl: null,
       stateEl: null,
@@ -1125,8 +1140,7 @@
 
   function renderViewer(entry) {
     if (!entry.row) {
-      entry.avatarEl = el("span", { className: "avatar", text: initials(entry.name), attrs: { "aria-hidden": "true" } })
-      entry.avatarEl.style.setProperty("--hue", String(hueFor(entry.name)))
+      entry.avatarEl = viewerAvatar(entry.name, entry.channel)
       entry.stateEl = el("span", { className: "viewer__state" })
       const kickBtn = el(
         "button",
@@ -1212,6 +1226,7 @@
       return btn
     }
     const row = el("li", { className: "viewer" }, [
+      viewerAvatar(name, viewer.channel),
       el("div", { className: "viewer__info" }, [el("span", { className: "viewer__name", text: name, attrs: { title: name } })]),
       button("Aceitar", "btn btn-primary btn-sm", true),
       button("Recusar", "btn btn-ghost btn-sm", false),

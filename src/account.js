@@ -8,7 +8,7 @@
 const express = require("express")
 const { UserError, assertNewPassword } = require("./users")
 
-const AVATAR_LIMIT = "200kb"
+const AVATAR_LIMIT = "500kb" // folga para um JPEG de 600×600
 
 function sendAvatar(res, avatar) {
   if (!avatar) return res.status(404).end()

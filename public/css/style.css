@@ -2151,6 +2151,13 @@ a.brand:hover {
   position: relative;
 }
 
+.avatar__photo {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
 .avatar::after {
   content: "";
   position: absolute;
@@ -3049,6 +3056,7 @@ span.avatar-img--lg {
 }
 
 .avatar-img[hidden],
+#nameField[hidden],
 .settings-form[hidden],
 .gate__play[hidden] {
   display: none;
