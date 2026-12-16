@@ -698,6 +698,12 @@
     })
 
     socket.on("connect_error", () => {
+      // Recusa do servidor (ex.: conexões demais por IP): o cliente não tenta sozinho.
+      if (!socket.active) {
+        setTimeout(() => {
+          if (!state.terminal && !socket.connected) socket.connect()
+        }, 5000)
+      }
       if (state.terminal || state.current === "reconnecting" || state.current === "live") return
       setState("reconnecting", { text: "Sem conexão com o servidor. Tentando novamente…" })
     })

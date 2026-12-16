@@ -600,7 +600,9 @@
 
   function sanitizeName(raw) {
     return String(raw || "")
-      .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202E\u2066-\u2069]/g, "")
+      // ZWJ (\u200D) solto sai; entre emojis fica (mesma regra do servidor).
+      .replace(/(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F])\u200D|\u200D(?!\p{Extended_Pictographic})/gu, "")
+      .replace(/[\u0000-\u001F\u007F-\u009F\u200B\u200C\u200E\u200F\u2028-\u202E\u2066-\u2069]/g, "")
       .trim()
       .slice(0, 32)
       .trim()

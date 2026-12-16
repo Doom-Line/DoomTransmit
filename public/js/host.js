@@ -170,6 +170,8 @@
     joined: false,
     hasJoinedOnce: false,
     stopped: false,
+    /** Há um título salvo (mesmo vazio) ainda não enviado ao servidor. */
+    sendTitle: typeof store.get("dt-broadcast-title", null) === "string",
     live: false,
     capturing: false,
     paused: false,
@@ -532,6 +534,13 @@
       if (!state.live) setConn("idle", "Pronto")
       const cancelled = err && (err.name === "NotAllowedError" || err.name === "AbortError")
       toast(captureErrorMessage(err), { type: cancelled ? "warning" : "error" })
+      return
+    }
+
+    // A transmissão pode ter terminado com a janela de escolha ainda aberta:
+    // releaseMedia() já rodou, então esta captura precisa ser parada aqui.
+    if (state.stopped) {
+      stream.getTracks().forEach((t) => t.stop())
       return
     }
 
@@ -1270,7 +1279,14 @@
     })
 
     socket.on("connect_error", () => {
-      if (!state.stopped) setConn("error", "Sem conexão")
+      if (state.stopped) return
+      setConn("error", "Sem conexão")
+      // Recusa do servidor (ex.: conexões demais por IP): o cliente não tenta sozinho.
+      if (!socket.active) {
+        setTimeout(() => {
+          if (!state.stopped && !socket.connected) socket.connect()
+        }, 5000)
+      }
     })
 
     socket.on("viewer:joined", (payload) => {
@@ -1328,7 +1344,8 @@
     setConn("warn", "Entrando no canal")
     // O servidor descobre o canal pela sessão (ou pelo token, após um reinício do servidor).
     const payload = { status: currentStatus() }
-    if (state.title) payload.title = state.title
+    // Vazio também é enviado: significa "voltar ao título padrão".
+    if (state.title || state.sendTitle) payload.title = state.title
     const token = state.hostToken || loadHostToken()
     if (token) payload.hostToken = token
     // Ainda publicando no LiveKit (ex.: o app reiniciou): o servidor reaproveita a identidade.
@@ -1369,6 +1386,7 @@
     }
 
     state.joined = true
+    state.sendTitle = false
     if (typeof res.hostToken === "string") {
       state.hostToken = res.hostToken
       saveHostToken(res.hostToken)

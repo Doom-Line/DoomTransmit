@@ -406,7 +406,9 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
     const owner = room.owner
 
     let titleChanged = false
-    if (typeof payload.title === "string") {
+    // Título vazio volta ao padrão só ao começar uma transmissão: retomar uma que
+    // está no ar (ex.: por outro aparelho) não apaga o título atual.
+    if (typeof payload.title === "string" && (payload.title.trim() || !(room && room.live))) {
       const next = sanitizeTitle(payload.title, defaultTitle(owner))
       titleChanged = next !== titleOf(channel, owner)
       titles.set(channel, next)

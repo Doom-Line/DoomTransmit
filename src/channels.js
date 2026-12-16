@@ -10,11 +10,13 @@ const CHANNEL_ID_RE = /^[a-z0-9_-]{1,32}$/i
 const FALLBACK_SLUG = "canal"
 
 /**
- * minúsculas; qualquer caractere fora de [a-z0-9_-] vira "-"; colapsa "-"
+ * tira acentos; minúsculas; qualquer caractere fora de [a-z0-9_-] vira "-"; colapsa "-"
  * repetidos; tira "-" das pontas; vazio -> "canal". Limitado a 32 caracteres.
  */
 function slugify(value) {
   const slug = String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9_-]/g, "-")
     .replace(/-{2,}/g, "-")
