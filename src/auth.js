@@ -59,68 +59,12 @@ async function hashPassword(password) {
   return `${SCRYPT_PREFIX}${salt.toString("base64url")}$${Buffer.from(hash).toString("base64url")}`
 }
 
-/**
- * Cria o verificador de credenciais. As comparações de texto usam HMAC +
- * timingSafeEqual e percorrem TODOS os usuários (sem early-exit), para não
- * vazar pela latência qual usuário existe ou em que posição está.
- */
-function createAuthenticator(users) {
-  const hmacKey = crypto.randomBytes(32)
-  const digest = (value) => crypto.createHmac("sha256", hmacKey).update(String(value)).digest()
-  const safeEqual = (a, b) => crypto.timingSafeEqual(digest(a), digest(b))
-
-  const accounts = []
-  for (const user of users) {
-    if (user.password.startsWith(SCRYPT_PREFIX)) {
-      const parsed = parseScryptHash(user.password)
-      if (!parsed) {
-        console.warn(`AVISO: hash scrypt inválido para o usuário "${user.username}"; essa conta não conseguirá entrar.`)
-        accounts.push({ username: user.username, scrypt: null, disabled: true })
-        continue
-      }
-      accounts.push({ username: user.username, scrypt: parsed })
-    } else {
-      accounts.push({ username: user.username, password: user.password })
-    }
-  }
-
-  const hasHashed = accounts.some((a) => a.scrypt)
-  // Hash fictício para gastar o mesmo tempo quando o usuário não existe.
-  const dummy = { salt: crypto.randomBytes(16), hash: crypto.randomBytes(SCRYPT_KEYLEN) }
-
-  async function verify(username, password) {
-    if (typeof username !== "string" || typeof password !== "string") return null
-
-    let matched = null
-    let hashedCandidate = null
-    for (const account of accounts) {
-      const userOk = safeEqual(username, account.username)
-      if (account.disabled) continue
-      if (account.scrypt) {
-        if (userOk && !hashedCandidate) hashedCandidate = account
-      } else {
-        const passOk = safeEqual(password, account.password)
-        if (userOk && passOk && !matched) matched = account
-      }
-    }
-
-    if (hasHashed) {
-      const target = hashedCandidate ? hashedCandidate.scrypt : dummy
-      const derived = Buffer.from(await scryptAsync(password, target.salt, SCRYPT_KEYLEN))
-      const ok = crypto.timingSafeEqual(derived, target.hash)
-      if (ok && hashedCandidate && !matched) matched = hashedCandidate
-    }
-
-    return matched ? matched.username : null
-  }
-
-  return {
-    verify,
-    hasHashed,
-    // Só contas que realmente conseguem entrar (hash scrypt inválido não conta).
-    count: accounts.filter((a) => !a.disabled).length,
-    invalidCount: accounts.filter((a) => a.disabled).length,
-  }
+/** Confere a senha contra um hash "scrypt$..." em tempo constante. */
+async function checkPassword(password, stored) {
+  const parsed = parseScryptHash(stored)
+  if (!parsed || typeof password !== "string") return false
+  const derived = Buffer.from(await scryptAsync(password, parsed.salt, SCRYPT_KEYLEN))
+  return crypto.timingSafeEqual(derived, parsed.hash)
 }
 
 /**
@@ -183,7 +127,7 @@ module.exports = {
   parseAuthUsers,
   parseScryptHash,
   hashPassword,
-  createAuthenticator,
+  checkPassword,
   FailureLimiter,
   SCRYPT_PREFIX,
 }

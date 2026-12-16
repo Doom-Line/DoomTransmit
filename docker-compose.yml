@@ -11,6 +11,8 @@ services:
       - NODE_ENV=production
       # API interna do LiveKit (remover espectador / encerrar transmissão). Não sai da rede do Docker.
       - LIVEKIT_INTERNAL_URL=http://livekit:7880
+    volumes:
+      - app_data:/app/data
     expose:
       - "3000"
     networks:
@@ -109,5 +111,6 @@ services:
         max-file: "3"
 
 volumes:
+  app_data:
   caddy_data:
   caddy_config:

@@ -9,7 +9,8 @@ const session = require("express-session")
 const { Server } = require("socket.io")
 
 const { loadConfig } = require("./src/config")
-const { createAuthenticator, FailureLimiter } = require("./src/auth")
+const { FailureLimiter } = require("./src/auth")
+const { openUserStore } = require("./src/users")
 const { PruningMemoryStore } = require("./src/session-store")
 const { createHostTokens } = require("./src/host-token")
 const { createRoomManager } = require("./src/rooms")
@@ -53,19 +54,23 @@ if (config.sessionSecretGenerated) {
   )
 }
 
-const authenticator = createAuthenticator(config.users)
-if (authenticator.count === 0) {
-  console.warn("AVISO: nenhuma conta configurada. Defina AUTH_USERS no .env (ex.: AUTH_USERS='usuario:senha').")
-} else {
-  console.log(`${authenticator.count} conta(s) carregada(s) de AUTH_USERS.`)
-}
-// Um canal fixo por conta: /w/<slug do usuário>. Colisões geram aviso.
-const channels = buildChannelDirectory(config.users.map((u) => u.username))
-if (channels.size > 0) {
-  console.log(`Canais: ${channels.entries().map((e) => channelPath(e.channel)).join(", ")}`)
-}
-if (authenticator.invalidCount > 0) {
-  console.warn(`AVISO: ${authenticator.invalidCount} conta(s) ignorada(s) por hash scrypt inválido.`)
+const users = openUserStore(config.dataDir)
+// Um canal fixo por conta: /w/<slug do usuário>. Preenchido depois de abrir o banco.
+let channels
+
+async function loadAccounts() {
+  const imported = await users.importUsers(config.users, config.adminUser)
+  if (imported > 0) {
+    console.log(`${imported} conta(s) importada(s) do AUTH_USERS para o banco. Depois de conferir o login, apague AUTH_USERS do .env.`)
+  }
+  const accounts = users.list()
+  if (accounts.length === 0) console.warn("AVISO: nenhuma conta. Crie com: node scripts/users.js add <usuario> admin")
+  else if (!accounts.some((u) => u.role === "admin")) {
+    console.warn("AVISO: nenhuma conta admin. Use: node scripts/users.js role <usuario> admin")
+  }
+  console.log(`${accounts.length} conta(s) no banco.`)
+  channels = buildChannelDirectory(accounts.map((u) => u.username))
+  if (channels.size > 0) console.log(`Canais: ${channels.entries().map((e) => channelPath(e.channel)).join(", ")}`)
 }
 
 // Servidor de mídia (LiveKit): o transmissor envia UMA cópia e o LiveKit repassa aos espectadores.
@@ -236,7 +241,7 @@ api.post("/login", async (req, res, next) => {
       })
     }
 
-    if (authenticator.hasHashed && hashChecksInFlight >= MAX_CONCURRENT_HASH_CHECKS) {
+    if (hashChecksInFlight >= MAX_CONCURRENT_HASH_CHECKS) {
       res.setHeader("Retry-After", "2")
       return res.status(429).json({ error: "Servidor ocupado. Tente novamente em instantes.", retryAfter: 2 })
     }
@@ -249,7 +254,7 @@ api.post("/login", async (req, res, next) => {
     let matched
     hashChecksInFlight += 1
     try {
-      matched = await authenticator.verify(username, password)
+      matched = await users.verifyPassword(username, password)
     } finally {
       hashChecksInFlight -= 1
     }
@@ -259,17 +264,34 @@ api.post("/login", async (req, res, next) => {
       return res.status(401).json({ error: "Usuário ou senha inválidos." })
     }
 
+    // OTP é opcional: só pede o código de quem já tem um autenticador cadastrado.
+    // O cadastro (users.otpSetup) existe, mas ainda não é oferecido no site.
+    if (matched.otp_confirmed) {
+      const otp = typeof body.otp === "string" ? body.otp.trim() : ""
+      if (!otp) {
+        // Senha certa ainda sem código: não conta como falha.
+        loginLimiter.release(ipKey)
+        loginLimiter.release(userKey)
+        return res.status(401).json({ error: "Informe o código do autenticador.", otpRequired: true })
+      }
+      if (!users.useOtp(matched.username, otp)) {
+        console.warn(`[login] código inválido (ip ${req.ip})`)
+        return res.status(401).json({ error: "Código inválido ou já usado. Espere o próximo.", otpRequired: true })
+      }
+    }
+
     loginLimiter.release(ipKey)
     loginLimiter.reset(userKey)
     return req.session.regenerate((err) => {
       if (err) return next(err)
       req.session.authenticated = true
-      req.session.username = matched
+      req.session.username = matched.username
+      req.session.role = matched.role
       req.session.loginAt = Date.now()
       return req.session.save((saveErr) => {
         if (saveErr) return next(saveErr)
-        console.log(`[login] ${matched} entrou (ip ${req.ip})`)
-        return res.json({ ok: true, username: matched })
+        console.log(`[login] ${matched.username} entrou (ip ${req.ip})`)
+        return res.json({ ok: true, username: matched.username })
       })
     })
   } catch (error) {
@@ -301,7 +323,8 @@ function sessionInfo(req, res) {
   const authenticated = isAuthenticated(req)
   const username = authenticated ? req.session.username : null
   const channel = username ? channels.channelOf(username) : null
-  res.json({ authenticated, username, channel, link: channel ? channelPath(channel) : null })
+  const role = username ? users.get(username)?.role || null : null
+  res.json({ authenticated, username, role, channel, link: channel ? channelPath(channel) : null })
 }
 api.get("/session", sessionInfo)
 api.get("/me", sessionInfo)
@@ -458,20 +481,29 @@ function getSessionUsername(socket) {
   })
 }
 
-const roomManager = createRoomManager({
-  io,
-  config,
-  directory: channels,
-  getSessionUsername,
-  getClientIp,
-  hostTokens: createHostTokens(config.sessionSecret),
-  livekit,
-})
+let roomManager
 
 // ---------- start / shutdown ----------
 
-server.listen(config.port, () => {
-  console.log(`DoomTransmit rodando em http://localhost:${config.port} (${config.nodeEnv})`)
+async function start() {
+  await loadAccounts()
+  roomManager = createRoomManager({
+    io,
+    config,
+    directory: channels,
+    getSessionUsername,
+    getClientIp,
+    hostTokens: createHostTokens(config.sessionSecret),
+    livekit,
+  })
+  server.listen(config.port, () => {
+    console.log(`DoomTransmit rodando em http://localhost:${config.port} (${config.nodeEnv})`)
+  })
+}
+
+start().catch((error) => {
+  console.error("Falha ao iniciar:", error)
+  process.exit(1)
 })
 
 let shuttingDown = false

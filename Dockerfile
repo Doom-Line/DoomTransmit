@@ -13,6 +13,9 @@ COPY src ./src
 COPY scripts ./scripts
 COPY public ./public
 
+# Banco de contas (volume no docker-compose), gravável pelo usuário "node".
+RUN mkdir -p /app/data && chown node:node /app/data && chmod 700 /app/data
+
 # Roda sem privilégios de root (usuário "node" já existe na imagem oficial).
 USER node
 

@@ -1,6 +1,7 @@
 "use strict"
 
 const crypto = require("crypto")
+const path = require("path")
 const { parseAuthUsers } = require("./auth")
 
 // Valores de exemplo documentados: nunca devem ser usados como segredo real.
@@ -96,7 +97,10 @@ function loadConfig() {
     livekit: loadLiveKit(),
     hostGraceSeconds: intFromEnv("HOST_GRACE_SECONDS", 30, { min: 0, max: 3600 }),
     maxViewersPerRoom: intFromEnv("MAX_VIEWERS_PER_ROOM", 50, { min: 1, max: 10000 }),
+    // Contas: o AUTH_USERS só alimenta o banco na primeira execução.
     users: loadUsers(),
+    adminUser: String(process.env.ADMIN_USER || "").trim(),
+    dataDir: path.resolve(String(process.env.DATA_DIR || "").trim() || path.join(__dirname, "..", "data")),
   }
 }
 

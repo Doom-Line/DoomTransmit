@@ -22,3 +22,6 @@ docker-compose.yml
 Caddyfile
 .DS_Store
 Thumbs.db
+
+# Banco de contas
+data/

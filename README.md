@@ -68,7 +68,7 @@ O navegador do transmissor envia sempre uma cópia só (ex.: preset "Leve" ≈ 2
 
 ## 🧱 Stack
 
-- **[Node.js](https://nodejs.org/) 20+ + [Express](https://expressjs.com/)** — servidor HTTP, API e arquivos estáticos.
+- **[Node.js](https://nodejs.org/) 22.13+ + [Express](https://expressjs.com/)** — servidor HTTP, API e arquivos estáticos.
 - **[Socket.IO](https://socket.io/)** — canal, presença, chat e reações em tempo real.
 - **[LiveKit](https://livekit.io/) `v1.9.11`** — servidor de mídia (SFU) com simulcast, dynacast, TURN embutido.
 - **WebRTC (`getDisplayMedia`)** — captura de tela nativa do navegador.
@@ -80,6 +80,8 @@ O navegador do transmissor envia sempre uma cópia só (ex.: preset "Leve" ≈ 2
 ```
 server.js               # ponto de entrada: Express, sessão, API HTTP e Socket.IO
 src/
+  users.js              # banco de contas (SQLite): senha, papel e OTP
+  totp.js               # código de uso único (RFC 6238)
   config.js             # leitura das variáveis de ambiente (contas, LiveKit, limites)
   auth.js               # parser do AUTH_USERS, verificação de senha (texto/scrypt), limite de tentativas
   rooms.js              # canais em memória + eventos do Socket.IO (presença, chat, reações, tokens de mídia)
@@ -105,43 +107,30 @@ Caddyfile               # configuração do Caddy
 
 ## 🔐 Contas de acesso
 
-Somente quem transmite precisa de conta. As contas ficam **no `.env`**, na variável `AUTH_USERS`:
+Somente quem transmite precisa de conta. As contas ficam num banco SQLite (`users.db`, no volume `app_data`) com senha em hash **scrypt**, papel (`admin` ou `user`) e um campo para a chave do **código de uso único** (TOTP).
 
-```env
-AUTH_USERS='fulano:Senha#1$forte,ciclano:0utra&Senha@2'
-```
+**Primeira execução:** o banco é preenchido com o `AUTH_USERS` do `.env` (`'usuario:senha,usuario2:senha2'`), e a conta de `ADMIN_USER` vira `admin`. Depois de conferir o login, apague `AUTH_USERS` do `.env`.
 
-- Contas separadas por **vírgula**; usuário e senha separados pelo **primeiro `:`** (a senha pode ter `:`, mas não vírgula).
-- Use **sempre aspas simples**: assim o Docker Compose e o dotenv leem `# $ & @ %` literalmente.
-- Depois de alterar, recrie o container: `docker compose up -d`.
+**Código de uso único (OTP):** é opcional e ainda não dá para ativar pelo site. O login pede só a senha. A função de cadastro já existe (`otpSetup` em `src/users.js`), e quem tiver o código ativado passa a precisar dele.
 
-### Senhas com hash (opcional, recomendado)
-
-Em vez da senha em texto puro, você pode guardar um hash **scrypt**:
+**Gestão** (no servidor):
 
 ```bash
-# com Node instalado
-npm run hash-password
-# sem Node instalado (funciona mesmo sem o app rodando)
-docker run --rm -it -v "$PWD":/app -w /app node:22-alpine node scripts/hash-password.js
-# ou dentro do container, desde que ele já esteja na versão nova
-# (depois de `docker compose up -d --build`)
-docker exec -it doomtransmit-app node scripts/hash-password.js
+docker exec -it doomtransmit-app node scripts/users.js list
+docker exec -it doomtransmit-app node scripts/users.js add fulano user
+docker exec -it doomtransmit-app node scripts/users.js passwd fulano
+docker exec -it doomtransmit-app node scripts/users.js reset-otp fulano
+docker exec -it doomtransmit-app node scripts/users.js role fulano admin
+docker exec -it doomtransmit-app node scripts/users.js remove fulano
 ```
 
-O comando pergunta a senha (sem mostrar na tela) e imprime algo como `scrypt$AbC...$XyZ...`. Cole no lugar da senha:
+Depois de `add` ou `remove`, rode `docker compose restart app`. O papel `admin` ainda não libera nenhuma função extra no site.
 
-```env
-AUTH_USERS='fulano:scrypt$AbC...$XyZ...,ciclano:0utra&Senha@2'
-```
-
-Contas com e sem hash podem ser misturadas. O formato antigo de usuário único (`AUTH_USER` + `AUTH_PASSWORD`) ainda é aceito. O arquivo `users.json` **não é mais usado** (pode ser apagado depois de confirmar que o login funciona com o `.env`).
-
-> 🔒 O `.env` guarda todas as senhas e o `SESSION_SECRET`. Restrinja a leitura ao dono do arquivo (ou ao grupo de quem faz deploy): `chmod 600 .env` (ou `chmod 640 .env`). O Docker Compose lê o `env_file` com o usuário que roda o comando, então isso não atrapalha o deploy.
+> 🔒 O banco guarda as chaves dos autenticadores: proteja o volume e as cópias de segurança dele.
 
 ## 🚀 Rodando localmente
 
-Requer [Node.js](https://nodejs.org/) 20+.
+Requer [Node.js](https://nodejs.org/) 22.13+.
 
 ```bash
 npm install

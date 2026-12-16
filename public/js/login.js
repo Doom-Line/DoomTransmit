@@ -10,6 +10,25 @@
   const errorEl = $("#formError")
   const submitBtn = $("#submitBtn")
   const submitLabel = submitBtn.querySelector(".btn__label")
+  const otpInput = $("#otp")
+  const otpField = $("#otpField")
+  const otpSetup = $("#otpSetup")
+
+  /** Segunda etapa: pede o código (e mostra o cadastro no primeiro acesso). */
+  function askOtp(data) {
+    otpField.hidden = false
+    if (data.otpSetup) {
+      $("#otpQr").src = data.otpSetup.qr
+      $("#otpSecret").textContent = data.otpSetup.secret
+      otpSetup.hidden = false
+    }
+  }
+
+  function resetOtpStep() {
+    otpField.hidden = true
+    otpSetup.hidden = true
+    otpInput.value = ""
+  }
 
   const next = safeNextPath(new URLSearchParams(window.location.search).get("next"))
   let lockTimer = null
@@ -99,10 +118,13 @@
     if (!username) return showError("Informe o usuário.", usernameInput)
     if (!password) return showError("Informe a senha.", passwordInput)
 
+    const otp = otpInput.value.replace(/\s+/g, "")
+    if (!otpField.hidden && !otp) return showError("Informe o código de 6 números.", otpInput)
+
     showError("")
     setLoading(true)
     try {
-      await api("/api/login", { method: "POST", body: { username, password } })
+      await api("/api/login", { method: "POST", body: { username, password, otp } })
       store.set("dt-last-user", username)
       redirecting = true
       submitLabel.textContent = "Entrando…"
@@ -111,7 +133,12 @@
       setLoading(false)
       if (err.status === 429) {
         lockFor(err.retryAfter || 60)
+      } else if (err.status === 401 && err.data && err.data.otpRequired) {
+        askOtp(err.data)
+        showError(err.message, otpInput)
+        otpInput.select()
       } else if (err.status === 401) {
+        resetOtpStep()
         showError(err.message || "Usuário ou senha inválidos.", passwordInput)
         passwordInput.select()
       } else {
@@ -120,7 +147,10 @@
     }
   })
 
-  for (const input of [usernameInput, passwordInput]) {
+  // Mudou de conta: o código (e o cadastro mostrado) não vale mais.
+  usernameInput.addEventListener("input", resetOtpStep)
+
+  for (const input of [usernameInput, passwordInput, otpInput]) {
     input.addEventListener("input", () => input.removeAttribute("aria-invalid"))
   }
 })()

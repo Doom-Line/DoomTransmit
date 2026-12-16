@@ -5,16 +5,18 @@
   "main": "server.js",
   "private": true,
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13"
   },
   "scripts": {
     "start": "node server.js",
-    "hash-password": "node scripts/hash-password.js"
+    "hash-password": "node scripts/hash-password.js",
+    "users": "node scripts/users.js"
   },
   "dependencies": {
     "dotenv": "^17.4.2",
     "express": "^4.19.2",
     "express-session": "^1.19.0",
+    "qrcode": "^1.5.4",
     "socket.io": "^4.7.5"
   }
 }
