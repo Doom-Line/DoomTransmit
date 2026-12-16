@@ -116,6 +116,8 @@
     lkRetryTimer: null,
     /** Identidade assinada pelo servidor: reaproveitada ao reentrar no canal. */
     mediaKey: null,
+    /** Passe desta transmissão: prova que o transmissor já aceitou a entrada. */
+    pass: null,
     videoTrack: null,
     videoPub: null,
     audioTrack: null,
@@ -220,6 +222,28 @@
     },
   }
 
+  Object.assign(STATES, {
+    asking: {
+      pill: ["warn", "Aguardando aceite"],
+      spinner: true,
+      title: "Pedido enviado",
+      text: "O transmissor precisa aceitar a sua entrada. Deixe esta página aberta.",
+    },
+    rejected: {
+      pill: ["error", "Recusado"],
+      icon: "ban",
+      iconClass: "state-icon--danger",
+      title: "Entrada recusada",
+      text: "O transmissor não aceitou a sua entrada.",
+    },
+    expired: {
+      pill: ["idle", "Encerrada"],
+      icon: "check-circle",
+      title: "Este link expirou",
+      text: "A transmissão acabou. Peça o link novo a quem transmite.",
+    },
+  })
+
   const ENDED_TEXTS = {
     "host-ended": "O transmissor encerrou a transmissão. Valeu por assistir!",
     "host-timeout": "O transmissor não voltou a tempo e a transmissão foi encerrada.",
@@ -234,7 +258,7 @@
     const who = state.owner || "O transmissor"
     setState("waiting", {
       title: `${who} não está ao vivo agora`,
-      text: "Esta página começa sozinha quando a transmissão iniciar.",
+      text: "Quando a transmissão começar, seu pedido de entrada aparece para o transmissor.",
     })
   }
 
@@ -242,8 +266,9 @@
   function broadcastEnded(reason) {
     clearTimeout(state.sourceCheck)
     stopGrace()
-    // Continua na sala de mídia: a próxima transmissão chega sozinha.
-    detachAll()
+    // Cada transmissão tem a própria sala de mídia, e a entrada precisa ser aceita de novo.
+    disconnectMedia()
+    leaveAudience()
     state.hostOnline = false
     state.startedAt = null
     updateUptime()
@@ -251,12 +276,22 @@
     dom.unmuteBtn.hidden = true
     if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {})
     setState("ended", {
-      text: `${ENDED_TEXTS[reason] || ENDED_TEXTS["host-ended"]} Esta página continua aberta e entra sozinha na próxima transmissão.`,
+      text: `${ENDED_TEXTS[reason] || ENDED_TEXTS["host-ended"]} Deixe esta página aberta para pedir entrada na próxima.`,
     })
     clearTimeout(state.endedTimer)
     state.endedTimer = setTimeout(() => {
       if (state.current === "ended" && !state.hostOnline) goWaiting()
     }, ENDED_TO_WAITING_MS)
+  }
+
+  /** Fora da plateia: sem chat, reações nem passe (aguardando aceite ou a próxima transmissão). */
+  function leaveAudience() {
+    state.joined = false
+    state.pass = null
+    chat.setHistory([])
+    chat.setEnabled(false)
+    setReactionsEnabled(false)
+    setViewerCount(0)
   }
 
   function setPill(kind, text) {
@@ -674,6 +709,26 @@
 
     socket.on("connect", join)
 
+    socket.on("viewer:admitted", (res) => {
+      if (!state.terminal && res && res.ok) applyAdmission(res)
+    })
+
+    socket.on("request:status", (payload) => {
+      if (state.terminal || state.joined) return
+      state.hostOnline = Boolean(payload && payload.live)
+      if (state.hostOnline) {
+        clearTimeout(state.endedTimer)
+        state.endedTimer = null
+        setState("asking")
+      } else if (state.current !== "ended") {
+        goWaiting()
+      }
+    })
+
+    socket.on("request:rejected", () => terminal("rejected"))
+
+    socket.on("link:expired", () => terminal("expired"))
+
     socket.on("disconnect", (reason) => {
       if (state.terminal) return
       state.joined = false
@@ -787,6 +842,7 @@
 
     const payload = { channel, name: state.name }
     if (state.mediaKey) payload.mediaKey = state.mediaKey
+    if (state.pass) payload.pass = state.pass
     const res = await emitAck(socket, "viewer:join", payload, 10000)
     if (state.terminal || socket !== state.socket) return
 
@@ -822,6 +878,29 @@
       return
     }
 
+    if (res.pending) applyPending(res)
+    else applyAdmission(res)
+  }
+
+  /** Pedido enviado: nada da transmissão chega até o transmissor aceitar. */
+  function applyPending(res) {
+    state.everJoined = true
+    state.restartPending = false
+    if (typeof res.owner === "string") state.owner = res.owner
+    if (typeof res.mediaKey === "string") state.mediaKey = res.mediaKey
+    state.hostOnline = Boolean(res.live)
+    // Sem transmissão no ar e com vídeo chegando: o app reiniciou e o transmissor ainda
+    // não voltou. Quando voltar, o passe readmite sem novo pedido.
+    if (!res.live && state.videoTrack) return
+    disconnectMedia()
+    leaveAudience()
+    stopGrace()
+    if (res.live) setState("asking")
+    else if (state.current !== "ended") goWaiting()
+  }
+
+  /** Entrada liberada: chat, reações e vídeo. */
+  function applyAdmission(res) {
     state.joined = true
     state.everJoined = true
     state.restartPending = false
@@ -843,6 +922,11 @@
       return
     }
     if (typeof res.mediaKey === "string") state.mediaKey = res.mediaKey
+    if (typeof res.pass === "string") state.pass = res.pass
+    // Outra transmissão (outra sala de mídia): sai da antiga.
+    if (state.lk && state.lk.state === "connected" && res.mediaRoom && state.lk.name !== res.mediaRoom) {
+      disconnectMedia()
+    }
     // Já conectado ao vídeo (queda só do Socket.IO ou reinício do app): não mexe.
     if (!state.lk || state.lk.state === "disconnected") {
       state.lkAttempts = 0
@@ -884,6 +968,7 @@
     // A contagem de espectadores para de ser atualizada aqui: esconde em vez de mostrar um número velho.
     dom.viewerBadge.parentElement.hidden = true
     dom.viewerCountText.parentElement.hidden = true
+    chat.setHistory([])
     if (state.socket) {
       state.socket.removeAllListeners()
       state.socket.disconnect()
@@ -1306,7 +1391,7 @@
       return
     }
 
-    dom.gateCode.textContent = `Canal ${channel}`
+    dom.gateCode.textContent = "Carregando o canal…"
     const savedName = store.get("dt-name", "")
     if (typeof savedName === "string") dom.nameInput.value = sanitizeName(savedName)
     dom.nameInput.focus()
@@ -1322,14 +1407,10 @@
       if (state.socket) return // já clicou em Assistir; o ack cuida do título
       if (info && typeof info.owner === "string") state.owner = info.owner
       const owner = state.owner || channel
-      if (info && info.live && typeof info.title === "string" && info.title.trim()) {
-        setTitle(info.title)
-        dom.gateCode.textContent = `${owner} · ao vivo: ${state.title}`
-        document.title = `${state.title} · DoomTransmit`
-      } else {
-        dom.gateCode.textContent = `Canal de ${owner} · offline (a página entra sozinha quando começar)`
-        document.title = `Canal de ${owner} · DoomTransmit`
-      }
+      const status = info && info.live ? "ao vivo" : "offline"
+      const how = info && info.open ? "entrada livre por este link" : "o transmissor precisa aceitar você"
+      dom.gateCode.textContent = `Canal de ${owner} · ${status} (${how})`
+      document.title = `Canal de ${owner} · DoomTransmit`
       dom.gateCode.title = dom.gateCode.textContent
     } catch (err) {
       if (state.socket || !err || err.status !== 404) return

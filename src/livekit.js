@@ -138,6 +138,18 @@ function createLiveKit({ apiKey, apiSecret, internalUrl, publicUrl, identitySecr
   }
 
   /**
+   * Passe de entrada: prova que o transmissor aceitou esta identidade NESTA transmissão
+   * (sala de mídia). Sem estado, para sobreviver a um reinício do app.
+   */
+  function viewerPass(channel, identity, mediaRoom) {
+    return identityMac(channel, `${identity}\n${mediaRoom}`)
+  }
+
+  function isViewerPass(pass, channel, identity, mediaRoom) {
+    return typeof pass === "string" && Boolean(mediaRoom) && safeEqual(pass, viewerPass(channel, identity, mediaRoom))
+  }
+
+  /**
    * Identidade do espectador no LiveKit. Se o navegador mandar uma "mediaKey" válida
    * (assinada por nós, para este canal), reaproveita a identidade: assim uma queda
    * do Socket.IO ou um reinício do app não derruba o vídeo que já está chegando.
@@ -205,6 +217,8 @@ function createLiveKit({ apiKey, apiSecret, internalUrl, publicUrl, identitySecr
     hostCredentials,
     viewerCredentials,
     viewerIdentity,
+    viewerPass,
+    isViewerPass,
     removeParticipant,
   }
 }

@@ -13,7 +13,8 @@ Feito para um grupo de amigos (streams de jogos), com foco em baixa latência e 
 - **Predefinições de qualidade** (Leve 720p30, Jogos 720p60, Alta 1080p30, Texto/código, Economia), trocáveis **durante** a transmissão.
 - **Simulcast + adaptive stream**: o transmissor envia 2–3 resoluções e cada espectador recebe a que cabe na conexão e no tamanho do player dele (quem tem internet ruim não trava os outros).
 - **Microfone** opcional, mixado com o áudio da tela; **pausar** a imagem; **trocar de fonte** sem derrubar os espectadores.
-- **Link fixo por conta**: `https://SEU_DOMINIO/w/<usuario>` (nome da conta em minúsculas e sem acentos; ex.: `GusSactra` → `/w/gussactra`). O link é sempre o mesmo: quem abrir fora do horário fica aguardando e entra sozinho quando a transmissão começar.
+- **Entrada com aprovação**: cada conta tem um link fixo, `https://SEU_DOMINIO/w/<usuario>` (nome da conta em minúsculas e sem acentos; ex.: `GusSactra` → `/w/gussactra`). Quem abre pede para entrar, e o transmissor aceita ou recusa. A aprovação vale só para a transmissão atual.
+- **Modo aberto** (opcional, no estúdio): gera um link com chave aleatória (`/w/<chave>`) que entra direto e deixa de valer quando a transmissão acaba.
 - **Player do espectador** com controles próprios: volume, tela cheia, Picture-in-Picture, modo teatro, estatísticas (resolução, fps, bitrate, perda de pacotes, jitter, camada recebida) e atalhos de teclado.
 - **Chat** e **reações** em tempo real; o transmissor vê a lista de espectadores e pode **remover** alguém.
 - **Reconexão automática**: se o transmissor cair ou recarregar a página, a sala espera `HOST_GRACE_SECONDS` e os espectadores voltam sozinhos. Uma queda (ou reinício) do servidor do site não interrompe o vídeo, que passa pelo LiveKit.
@@ -22,8 +23,8 @@ Feito para um grupo de amigos (streams de jogos), com foco em baixa latência e 
 ## ⚙️ Como funciona
 
 1. O **transmissor** (usuário com conta) faz login, clica em "Iniciar transmissão" no painel e escolhe a tela/janela/aba.
-2. Cada conta tem um **canal fixo** com link `/w/<usuario>`. É só mandar esse link uma vez: quem abrir antes de começar (ou depois que acabar) fica aguardando e entra sozinho na próxima transmissão. O painel mostra também quem está ao vivo agora.
-3. Cada **espectador** que abre o link informa um nome e recebe o vídeo do servidor LiveKit. Espectadores não precisam de conta.
+2. Cada conta tem um **canal fixo** com link `/w/<usuario>`. É só mandar esse link uma vez: quem abrir antes de começar (ou depois que acabar) fica aguardando e pede entrada na próxima transmissão. O painel mostra também quem está ao vivo agora.
+3. Cada **espectador** que abre o link informa um nome e, depois de aceito pelo transmissor (ou direto, no modo aberto), recebe o vídeo do servidor LiveKit. Espectadores não precisam de conta.
 
 São dois serviços no servidor:
 

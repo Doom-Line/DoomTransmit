@@ -133,10 +133,11 @@
     if (state.live) setPill(info.hostOnline === false ? "warn" : "live", info.hostOnline === false ? "Reconectando" : "Ao vivo")
     else setPill("", "Offline")
 
+    const waiting = Math.max(0, Number(info.pendingCount) || 0)
     channel.viewers.textContent = state.live
       ? plural(viewers, "espectador", "espectadores")
-      : viewers > 0
-        ? `${plural(viewers, "pessoa aguardando", "pessoas aguardando")}`
+      : waiting > 0
+        ? `${plural(waiting, "pessoa aguardando", "pessoas aguardando")}`
         : plural(0, "espectador", "espectadores")
     channel.uptimeWrap.hidden = !state.startedAt
     channel.liveTitle.hidden = !state.live

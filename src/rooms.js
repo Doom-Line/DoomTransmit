@@ -21,6 +21,11 @@ const { channelPath } = require("./channels")
  *   host:end / fim da tolerância. Os espectadores continuam no canal entre uma
  *   transmissão e outra (estado "aguardando") e entram sozinhos na próxima.
  * - O histórico do chat é por transmissão: zera quando uma nova começa.
+ * - Pelo link fixo (/w/<slug>) ninguém entra sem o transmissor aceitar: até lá o
+ *   socket fica em `room.pending`, fora da sala e sem chat, contagem ou token.
+ * - No modo aberto, a transmissão ganha um link com chave aleatória (/w/<chave>),
+ *   que entra direto e deixa de valer quando ela termina.
+ * - A sala de mídia do LiveKit é nova a cada transmissão: um token antigo não serve.
  * - A mídia NÃO passa por aqui: o transmissor publica no LiveKit (SFU) e cada
  *   espectador assina de lá. Este módulo só entrega os tokens de acesso
  *   (host:join, viewer:join e media:token) e tira do LiveKit quem é removido.
@@ -51,6 +56,11 @@ const PER_IP_WINDOW_MS = 5000
 // Conexões Socket.IO simultâneas por IP.
 const MAX_SOCKETS_PER_IP = 20
 const TITLE_CHANGES_MAX = 10 // por 10 s, por transmissor
+// Pedidos de entrada aguardando o transmissor.
+const MAX_PENDING_PER_ROOM = 30
+const MAX_PENDING_PER_IP = 4
+// 96 bits em hexadecimal: cabe no formato de id de canal e não dá para adivinhar.
+const OPEN_KEY_RE = /^[a-f0-9]{24}$/
 
 const MSG = {
   notFound: "Canal não encontrado.",
@@ -74,6 +84,9 @@ const MSG = {
   mediaRate: "Muitas reconexões de vídeo seguidas. Aguarde alguns segundos.",
   mediaUnavailable: "O servidor de vídeo não está configurado.",
   internal: "Erro interno. Tente novamente.",
+  rejected: "O transmissor não aceitou a sua entrada.",
+  tooManyRequests: "Há pedidos de entrada demais neste canal. Tente daqui a pouco.",
+  notLiveYet: "A transmissão não está no ar.",
 }
 
 function sanitizeName(value) {
@@ -108,6 +121,8 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
   const bans = new Map()
   /** ip -> número de sockets abertos */
   const socketsPerIp = new Map()
+  /** chave de link aberto (ativa ou aposentada nesta transmissão) -> canal */
+  const openLinks = new Map()
 
   const banCleanup = setInterval(() => {
     const now = Date.now()
@@ -163,6 +178,12 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
       graceUntil: null,
       viewerCountTimer: null,
       mediaHostId: null, // identidade do transmissor no LiveKit (uma por transmissão)
+      mediaRoom: null, // sala do LiveKit (uma por transmissão)
+      pending: new Map(), // socketId -> { id, name, mediaId, mediaKey, pass }
+      revoked: new Set(), // identidades removidas/recusadas: o passe delas não vale mais
+      open: false, // modo aberto (link com chave aleatória)
+      openKey: null,
+      keys: new Set(), // chaves já usadas nesta transmissão
     }
     rooms.set(channel, room)
     return room
@@ -179,7 +200,7 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
   /** Apaga a sala se ela ficou vazia (sem transmissor, espectadores nem transmissão). */
   function maybeDeleteRoom(room) {
     if (rooms.get(room.id) !== room) return
-    if (room.hostSocketId || room.live || room.viewers.size > 0) return
+    if (room.hostSocketId || room.live || room.viewers.size > 0 || room.pending.size > 0) return
     clearTimers(room)
     room.ipLimiters.clear()
     rooms.delete(room.id)
@@ -203,6 +224,7 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
       hostOnline: Boolean(room && room.hostSocketId),
       title: titleOf(channel, owner),
       viewerCount: room ? room.viewers.size : 0,
+      pendingCount: room ? room.pending.size : 0,
       startedAt: live ? room.startedAt : null,
       link: channelPath(channel),
     }
@@ -214,6 +236,104 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
       .filter((room) => room.live && room.owner !== excludeOwner)
       .sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0))
       .map((room) => getChannelInfo(room.id))
+  }
+
+  /** Link fixo ou com chave -> { channel, viaKey, active } (null se não existe). */
+  function resolveLink(id) {
+    const fixed = directory.resolve(id)
+    if (fixed) return { channel: fixed, viaKey: false, active: false }
+    const key = typeof id === "string" ? id.toLowerCase() : ""
+    const channel = openLinks.get(key)
+    if (!channel) return null
+    const room = rooms.get(channel)
+    return { channel, viaKey: true, key, active: Boolean(room && room.openKey === key) }
+  }
+
+  /** Liga/desliga o modo aberto. A chave nova pode ser a que o dono já usava antes de um reinício. */
+  function setOpen(room, open, wantedKey) {
+    room.open = open
+    if (!open) {
+      room.openKey = null
+      return
+    }
+    if (room.openKey) return
+    const reuse = typeof wantedKey === "string" && OPEN_KEY_RE.test(wantedKey) && !openLinks.has(wantedKey)
+    room.openKey = reuse ? wantedKey : crypto.randomBytes(12).toString("hex")
+    room.keys.add(room.openKey)
+    openLinks.set(room.openKey, room.id)
+  }
+
+  function sharePath(room) {
+    return channelPath(room.openKey || room.id)
+  }
+
+  function publicPending(room) {
+    return Array.from(room.pending.values(), (v) => ({ id: v.id, name: v.name }))
+  }
+
+  function admissionPayload(room, viewer) {
+    return {
+      ok: true,
+      pending: false,
+      owner: room.owner,
+      live: room.live,
+      title: titleOf(room.id, room.owner),
+      viewerCount: room.viewers.size,
+      startedAt: room.startedAt,
+      hostOnline: Boolean(room.hostSocketId),
+      graceSeconds: graceRemainingSeconds(room),
+      status: room.status,
+      history: room.chat.slice(),
+      mediaKey: viewer.mediaKey,
+      pass: livekit.viewerPass(room.id, viewer.mediaId, room.mediaRoom),
+      mediaEnabled: livekit.enabled,
+      mediaRoom: room.mediaRoom,
+      livekit: livekit.viewerCredentials(room.mediaRoom, viewer.mediaId, viewer.name),
+    }
+  }
+
+  /** Coloca o socket na sala como espectador e avisa o transmissor. */
+  function admit(room, socket, viewer) {
+    room.pending.delete(socket.id)
+    room.viewers.set(socket.id, viewer)
+    socket.join(room.id)
+    socket.data.channel = room.id
+    socket.data.role = "viewer"
+    if (room.hostSocketId) {
+      io.to(room.hostSocketId).emit("viewer:joined", {
+        viewer: { id: viewer.id, name: viewer.name, mediaId: viewer.mediaId },
+      })
+    }
+    emitViewerCount(room)
+    return admissionPayload(room, viewer)
+  }
+
+  function emitToPending(room, event, payload) {
+    for (const id of room.pending.keys()) io.to(id).emit(event, payload)
+  }
+
+  /** Fim da transmissão: links com chave morrem e quem entrou precisa ser aceito de novo. */
+  function demoteViewers(room) {
+    emitToPending(room, "request:status", { live: false })
+    for (const viewer of room.pending.values()) viewer.pass = null
+    for (const [id, viewer] of Array.from(room.viewers)) {
+      const socket = io.sockets.sockets.get(id)
+      room.viewers.delete(id)
+      if (!socket) continue
+      socket.leave(room.id)
+      if (socket.data.viaKey) {
+        socket.emit("link:expired")
+        detachSocket(socket)
+      } else {
+        socket.data.role = "pending"
+        room.pending.set(id, { ...viewer, pass: null })
+      }
+    }
+    for (const key of room.keys) openLinks.delete(key)
+    room.keys.clear()
+    room.openKey = null
+    room.revoked.clear()
+    room.mediaRoom = null
   }
 
   function detachSocket(socket) {
@@ -242,6 +362,7 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
     room.status = { paused: false, sourceLost: false }
     // Identidade do transmissor no LiveKit para ESTA transmissão.
     room.mediaHostId = livekit.newHostIdentity(room.id)
+    room.mediaRoom = room.mediaHostId
     console.log(`[canal] ${room.id}: transmissão iniciada por ${room.owner}`)
   }
 
@@ -271,8 +392,9 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
     room.hostIp = null
     // Tira o transmissor do LiveKit: os espectadores param de receber na hora
     // (continuam conectados à sala de mídia, aguardando a próxima transmissão).
-    livekit.removeParticipant(room.id, room.mediaHostId)
+    livekit.removeParticipant(room.mediaRoom, room.mediaHostId)
     room.mediaHostId = null
+    demoteViewers(room)
     console.log(`[canal] ${room.id}: transmissão encerrada (${reason})`)
     maybeDeleteRoom(room)
   }
@@ -286,6 +408,12 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
     socket.leave(channel)
     detachSocket(socket)
     if (!room) return
+
+    if (role === "pending" && room.pending.delete(socket.id)) {
+      if (room.hostSocketId) io.to(room.hostSocketId).emit("request:gone", { viewerId: socket.id })
+      maybeDeleteRoom(room)
+      return
+    }
 
     if (role === "viewer" && room.viewers.delete(socket.id)) {
       if (room.hostSocketId) io.to(room.hostSocketId).emit("viewer:left", { viewerId: socket.id })
@@ -308,6 +436,7 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
       }, grace * 1000)
       room.graceTimer.unref()
       io.to(room.id).emit("host:offline", { graceSeconds: grace })
+      emitToPending(room, "request:status", { live: false })
       console.log(`[canal] ${room.id}: transmissor ${disconnecting ? "desconectou" : "saiu"}; aguardando ${grace}s`)
     }
   }
@@ -354,7 +483,7 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
     // dentro da tolerância, entra com uma identidade nova (a remoção, assíncrona,
     // não o atinge).
     if (room.live && room.mediaHostId) {
-      livekit.removeParticipant(room.id, room.mediaHostId)
+      livekit.removeParticipant(room.mediaRoom, room.mediaHostId)
       room.mediaHostId = livekit.newHostIdentity(room.id)
     }
   }
@@ -433,6 +562,9 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
       // Após um reinício do app o navegador continua publicando no LiveKit:
       // reaproveita a identidade dele (do próprio canal) para não cortar o vídeo.
       if (livekit.isHostIdentityOf(channel, payload.mediaIdentity)) room.mediaHostId = payload.mediaIdentity
+      room.mediaRoom = livekit.isHostIdentityOf(channel, payload.mediaRoom) ? payload.mediaRoom : room.mediaHostId
+      // Modo de acesso: vale o do dono ao começar; no ar, muda só por "host:set-access".
+      setOpen(room, payload.open === true, payload.openKey)
     }
     room.hostSocketId = socket.id
     room.hostIp = socket.data.ip || null
@@ -462,17 +594,32 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
     }
     socket.to(room.id).emit("host:status", room.status)
 
+    // Quem já tinha sido aceito nesta transmissão (ex.: reinício do app) volta direto.
+    for (const [id, waiting] of Array.from(room.pending)) {
+      const viewerSocket = io.sockets.sockets.get(id)
+      if (!viewerSocket) continue
+      if (livekit.isViewerPass(waiting.pass, channel, waiting.mediaId, room.mediaRoom)) {
+        viewerSocket.emit("viewer:admitted", admit(room, viewerSocket, waiting))
+      } else {
+        viewerSocket.emit("request:status", { live: true })
+      }
+    }
+
     ack({
       ok: true,
       channel,
       owner,
-      link: channelPath(channel),
+      link: sharePath(room),
+      open: room.open,
+      openKey: room.openKey,
+      mediaRoom: room.mediaRoom,
+      requests: publicPending(room),
       newBroadcast,
       room: { channel, title, startedAt: room.startedAt },
       viewers: publicViewers(room),
       history: room.chat.slice(),
       hostToken,
-      livekit: livekit.hostCredentials(channel, room.mediaHostId, username),
+      livekit: livekit.hostCredentials(room.mediaRoom, room.mediaHostId, username),
     })
     return undefined
   }
@@ -494,15 +641,10 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
   function onViewerJoin(socket, payload, ack) {
     if (!isPlainObject(payload)) return ack({ ok: false, error: MSG.notFound, code: "not-found" })
     if (!socket.data.joinLimiter()) return ack({ ok: false, error: MSG.joinRate, code: "rate-limited" })
-    const channel = directory.resolve(payload.channel)
-    if (!channel) return ack({ ok: false, error: MSG.notFound, code: "not-found" })
+    const link = resolveLink(payload.channel)
+    if (!link) return ack({ ok: false, error: MSG.notFound, code: "not-found" })
+    const { channel } = link
     if (isBanned(channel, socket.data.ip)) return ack({ ok: false, error: MSG.banned, code: "banned" })
-
-    const existing = rooms.get(channel)
-    const alreadyHere = Boolean(existing && existing.viewers.has(socket.id))
-    if (existing && !alreadyHere && existing.viewers.size >= config.maxViewersPerRoom) {
-      return ack({ ok: false, error: MSG.full, code: "full" })
-    }
 
     // Reentrada/troca de canal: sai do atual antes.
     if (socket.data.channel) leaveCurrentRoom(socket)
@@ -510,37 +652,92 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
     const room = getOrCreateRoom(channel)
     // Identidade no LiveKit: reaproveitada quando o navegador já tinha uma (mediaKey assinada).
     const media = livekit.viewerIdentity(channel, payload.mediaKey)
-    const viewer = { id: socket.id, name: sanitizeName(payload.name), mediaId: media.identity }
-    room.viewers.set(socket.id, viewer)
-    socket.join(room.id)
-    socket.data.channel = room.id
-    socket.data.role = "viewer"
+    const pass = typeof payload.pass === "string" ? payload.pass.slice(0, 64) : null
+    const accepted =
+      room.live && !room.revoked.has(media.identity) && livekit.isViewerPass(pass, channel, media.identity, room.mediaRoom)
+    // Chave desativada ou vencida só serve para quem já tinha entrado.
+    const direct = link.viaKey && link.active && !room.revoked.has(media.identity)
+    const reject = (error, code) => {
+      maybeDeleteRoom(room)
+      return ack({ ok: false, error, code })
+    }
+    if (link.viaKey && !direct && !accepted) return reject(MSG.notFound, "not-found")
+    if ((direct || accepted) && room.viewers.size >= config.maxViewersPerRoom) return reject(MSG.full, "full")
+
+    const viewer = {
+      id: socket.id,
+      name: sanitizeName(payload.name),
+      mediaId: media.identity,
+      mediaKey: media.mediaKey,
+      pass,
+    }
     socket.data.name = viewer.name
     socket.data.mediaId = media.identity
+    socket.data.viaKey = link.viaKey
 
-    ack({
-      ok: true,
-      channel,
-      owner: room.owner,
-      live: room.live,
-      title: titleOf(channel, room.owner),
-      viewerCount: room.viewers.size,
-      startedAt: room.live ? room.startedAt : null,
-      hostOnline: Boolean(room.hostSocketId),
-      graceSeconds: graceRemainingSeconds(room),
-      status: room.status,
-      history: room.chat.slice(),
-      mediaKey: media.mediaKey,
-      livekit: livekit.viewerCredentials(channel, media.identity, viewer.name),
-    })
+    if (direct || accepted) return ack(admit(room, socket, viewer))
 
-    if (room.hostSocketId) {
-      io.to(room.hostSocketId).emit("viewer:joined", {
-        viewer: { id: viewer.id, name: viewer.name, mediaId: viewer.mediaId },
-      })
+    const sameIp = Array.from(room.pending.keys()).filter(
+      (id) => io.sockets.sockets.get(id)?.data.ip === socket.data.ip,
+    ).length
+    if (room.pending.size >= MAX_PENDING_PER_ROOM || (socket.data.ip && sameIp >= MAX_PENDING_PER_IP)) {
+      return reject(MSG.tooManyRequests, "full")
     }
-    emitViewerCount(room)
-    return undefined
+    room.pending.set(socket.id, viewer)
+    socket.data.channel = room.id
+    socket.data.role = "pending"
+    if (room.hostSocketId) io.to(room.hostSocketId).emit("request:new", { viewer: { id: viewer.id, name: viewer.name } })
+    // Nada sobre a transmissão além de "está no ar" antes de o transmissor aceitar.
+    return ack({
+      ok: true,
+      pending: true,
+      owner: room.owner,
+      live: Boolean(room.live && room.hostSocketId),
+      mediaKey: media.mediaKey,
+    })
+  }
+
+  /** O transmissor aceita ou recusa um pedido de entrada. */
+  async function onHostAdmit(socket, payload, ack) {
+    let room = hostRoomOf(socket)
+    if (!room) return ack({ ok: false, error: MSG.notHost })
+    if (!(await stillAuthorized(socket, room))) {
+      revokeHost(socket, room)
+      return ack({ ok: false, error: MSG.sessionExpired, code: "session-expired" })
+    }
+    room = hostRoomOf(socket)
+    if (!room) return ack({ ok: false, error: MSG.notHost })
+    const viewerId = isPlainObject(payload) ? payload.viewerId : null
+    const viewer = typeof viewerId === "string" ? room.pending.get(viewerId) : null
+    const target = viewer ? io.sockets.sockets.get(viewerId) : null
+    if (!target) return ack({ ok: false, error: MSG.viewerNotFound })
+
+    if (payload.accept === true) {
+      if (room.viewers.size >= config.maxViewersPerRoom) return ack({ ok: false, error: MSG.full })
+      room.revoked.delete(viewer.mediaId)
+      target.emit("viewer:admitted", admit(room, target, viewer))
+      return ack({ ok: true })
+    }
+    room.revoked.add(viewer.mediaId)
+    const ip = target.data.ip
+    if (ip && ip !== room.hostIp && ip !== socket.data.ip) ban(room.id, ip)
+    target.emit("request:rejected")
+    leaveCurrentRoom(target)
+    return ack({ ok: true })
+  }
+
+  async function onHostSetAccess(socket, payload, ack) {
+    let room = hostRoomOf(socket)
+    if (!room) return ack({ ok: false, error: MSG.notHost })
+    if (!(await stillAuthorized(socket, room))) {
+      revokeHost(socket, room)
+      return ack({ ok: false, error: MSG.sessionExpired, code: "session-expired" })
+    }
+    room = hostRoomOf(socket)
+    if (!room) return ack({ ok: false, error: MSG.notHost })
+    if (!socket.data.titleLimiter()) return ack({ ok: false, error: MSG.titleRate })
+    setOpen(room, isPlainObject(payload) && payload.open === true)
+    return ack({ ok: true, open: room.open, openKey: room.openKey, link: sharePath(room) })
   }
 
   /**
@@ -560,13 +757,14 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
         return ack({ ok: false, error: MSG.sessionExpired, code: "session-expired" })
       }
       if (hostRoomOf(socket) !== room) return ack({ ok: false, error: MSG.notHost, code: "not-host" })
-      return ack({ ok: true, livekit: livekit.hostCredentials(room.id, room.mediaHostId, room.owner) })
+      return ack({ ok: true, livekit: livekit.hostCredentials(room.mediaRoom, room.mediaHostId, room.owner) })
     }
 
     const viewer = room.viewers.get(socket.id)
     if (!viewer) return ack({ ok: false, error: MSG.notInRoom, code: "not-in-room" })
     if (isBanned(room.id, socket.data.ip)) return ack({ ok: false, error: MSG.banned, code: "banned" })
-    return ack({ ok: true, livekit: livekit.viewerCredentials(room.id, viewer.mediaId, viewer.name) })
+    if (!room.live) return ack({ ok: false, error: MSG.notLiveYet, code: "not-live" })
+    return ack({ ok: true, livekit: livekit.viewerCredentials(room.mediaRoom, viewer.mediaId, viewer.name) })
   }
 
   function onHostStatus(socket, payload, ack) {
@@ -631,7 +829,10 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
     }
     const kicked = room.viewers.get(viewerId)
     // Corta o vídeo na hora, mesmo que o navegador ignore o aviso "kicked".
-    if (kicked && kicked.mediaId) livekit.removeParticipant(room.id, kicked.mediaId)
+    if (kicked && kicked.mediaId) {
+      room.revoked.add(kicked.mediaId)
+      livekit.removeParticipant(room.mediaRoom, kicked.mediaId)
+    }
     const target = io.sockets.sockets.get(viewerId)
     if (target) {
       // Impede a volta imediata pelo mesmo link por KICK_BAN_MS. Não bloqueia o IP
@@ -734,6 +935,8 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
     on(socket, "chat:send", onChatSend)
     on(socket, "reaction:send", onReaction)
     on(socket, "host:kick", onKick)
+    on(socket, "host:admit", onHostAdmit)
+    on(socket, "host:set-access", onHostSetAccess)
     on(socket, "host:end", onHostEnd)
 
     socket.on("disconnect", () => {
@@ -790,6 +993,7 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
 
   return {
     getChannelInfo,
+    resolveLink,
     listLive,
     endBroadcastByOwner,
     onSessionEnded,

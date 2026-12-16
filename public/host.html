@@ -178,7 +178,11 @@
                   Compartilhar
                 </button>
               </div>
-              <p class="field__hint">O link é sempre o mesmo: quem abrir fora do horário aguarda a próxima transmissão.</p>
+              <p class="field__hint" id="linkHint"></p>
+              <label class="access-toggle">
+                <input type="checkbox" id="openToggle" />
+                <span>Modo aberto (entrar sem pedir, com link aleatório)</span>
+              </label>
             </div>
             <form class="field" id="titleForm" autocomplete="off" novalidate>
               <label for="titleInput">Título da transmissão</label>
@@ -191,6 +195,14 @@
               </div>
               <span class="field__hint">Muda na hora para quem está assistindo.</span>
             </form>
+          </section>
+
+          <section class="panel" id="requestsPanel" aria-labelledby="requestsTitle" aria-live="polite" hidden>
+            <div class="panel__header">
+              <h2 class="panel__title" id="requestsTitle"><span class="i" data-icon="user"></span>Pedidos de entrada</h2>
+              <span class="count-chip" id="requestCount">0</span>
+            </div>
+            <ul class="viewer-list" id="requestList"></ul>
           </section>
 
           <section class="panel" aria-labelledby="viewersTitle">

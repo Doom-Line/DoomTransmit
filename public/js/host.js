@@ -117,6 +117,7 @@
   // Aviso de processador sobrecarregado: no máximo um por minuto.
   const CPU_WARN_INTERVAL_MS = 60_000
   const QUALITY_KEY = "dt-quality-v2"
+  const OPEN_KEY = "dt-open-mode"
   const PRESET_BY_ID = Object.fromEntries(QUALITY_PRESETS.map((p) => [p.id, p]))
 
   const SOURCES = [
@@ -203,6 +204,11 @@
     lkVideo: null,
     cpuWarnedAt: 0,
     statsPrev: null,
+    /** Modo aberto: entra quem tiver o link com chave. Desligado, cada entrada é aceita à mão. */
+    open: store.get(OPEN_KEY, false) === true,
+    openKey: null,
+    /** viewerId (socket) -> linha do pedido de entrada */
+    requests: new Map(),
     /** viewerId (socket) -> { id, name, mediaId, row, avatarEl, stateEl } */
     viewers: new Map(),
     title: (() => {
@@ -284,6 +290,11 @@
     viewerCount: $("#viewerCount"),
     viewerList: $("#viewerList"),
     viewersEmpty: $("#viewersEmpty"),
+    openToggle: $("#openToggle"),
+    linkHint: $("#linkHint"),
+    requestsPanel: $("#requestsPanel"),
+    requestList: $("#requestList"),
+    requestCount: $("#requestCount"),
     statBitrate: $("#statBitrate"),
     statResolution: $("#statResolution"),
     statFps: $("#statFps"),
@@ -1162,6 +1173,80 @@
   }
 
   /* ------------------------------------------------------------------ */
+  /* Acesso: pedidos de entrada e modo aberto                            */
+  /* ------------------------------------------------------------------ */
+
+  function renderAccess(link) {
+    if (typeof link === "string" && link) {
+      shareUrl = `${window.location.origin}${link}`
+      dom.shareLink.value = shareUrl
+    }
+    dom.openToggle.checked = state.open
+    dom.linkHint.textContent = state.open
+      ? "Modo aberto: quem tiver este link entra direto. Ele deixa de valer quando a transmissão acabar."
+      : "O link é sempre o mesmo, e você precisa aceitar cada pessoa que abrir."
+  }
+
+  function removeRequest(viewerId) {
+    const row = state.requests.get(viewerId)
+    if (row) row.remove()
+    state.requests.delete(viewerId)
+    dom.requestCount.textContent = String(state.requests.size)
+    dom.requestsPanel.hidden = state.requests.size === 0
+  }
+
+  function addRequest(viewer) {
+    if (!viewer || typeof viewer.id !== "string" || state.requests.has(viewer.id)) return false
+    const name = sanitizeName(viewer.name) || "Espectador"
+    const answer = async (accept) => {
+      for (const btn of row.querySelectorAll("button")) btn.disabled = true
+      const res = await emitAck(state.socket, "host:admit", { viewerId: viewer.id, accept }, 5000)
+      if (res.ok) return removeRequest(viewer.id)
+      for (const btn of row.querySelectorAll("button")) btn.disabled = false
+      if (!state.stopped) toast(res.error || "Não foi possível responder ao pedido.", { type: "error" })
+      return undefined
+    }
+    const button = (label, className, accept) => {
+      const btn = el("button", { className, text: label, attrs: { type: "button", "aria-label": `${label} ${name}` } })
+      btn.addEventListener("click", () => answer(accept))
+      return btn
+    }
+    const row = el("li", { className: "viewer" }, [
+      el("div", { className: "viewer__info" }, [el("span", { className: "viewer__name", text: name, attrs: { title: name } })]),
+      button("Aceitar", "btn btn-primary btn-sm", true),
+      button("Recusar", "btn btn-ghost btn-sm", false),
+    ])
+    state.requests.set(viewer.id, row)
+    dom.requestList.appendChild(row)
+    dom.requestCount.textContent = String(state.requests.size)
+    dom.requestsPanel.hidden = false
+    return true
+  }
+
+  async function toggleOpen() {
+    const open = dom.openToggle.checked
+    if (!state.joined || !state.socket) {
+      // Ainda sem canal: vale no próximo host:join.
+      state.open = open
+      store.set(OPEN_KEY, open)
+      return
+    }
+    dom.openToggle.disabled = true
+    const res = await emitAck(state.socket, "host:set-access", { open }, 5000)
+    dom.openToggle.disabled = false
+    if (res.ok) {
+      state.open = res.open === true
+      state.openKey = res.openKey || null
+      store.set(OPEN_KEY, state.open)
+      renderAccess(res.link)
+      toast(state.open ? "Modo aberto: copie o link novo." : "Agora cada entrada precisa ser aceita.", { type: "success" })
+    } else {
+      renderAccess()
+      toast(res.error || "Não foi possível mudar o modo de acesso.", { type: "error" })
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
   /* Estatísticas  /* ------------------------------------------------------------------ */
   /* Estatísticas                                                        */
   /* ------------------------------------------------------------------ */
@@ -1289,11 +1374,22 @@
       }
     })
 
+    socket.on("request:new", (payload) => {
+      const viewer = payload && payload.viewer
+      if (state.stopped || !addRequest(viewer)) return
+      toast(`${sanitizeName(viewer.name) || "Espectador"} quer entrar.`, { type: "warning", duration: 7000 })
+    })
+
+    socket.on("request:gone", (payload) => {
+      if (payload && typeof payload.viewerId === "string") removeRequest(payload.viewerId)
+    })
+
     socket.on("viewer:joined", (payload) => {
       const viewer = payload && payload.viewer
       // O servidor só envia isto para o socket que é o transmissor atual, então não
       // depende de state.joined (o evento pode chegar no mesmo pacote que o ack).
       if (state.stopped || !viewer || typeof viewer.id !== "string") return
+      removeRequest(viewer.id)
       if (state.viewers.has(viewer.id)) removeViewer(viewer.id)
       const entry = addViewer(viewer)
       if (entry) toast(`${entry.name} entrou para assistir.`)
@@ -1351,6 +1447,9 @@
     // Ainda publicando no LiveKit (ex.: o app reiniciou): o servidor reaproveita a identidade.
     const mediaIdentity = currentMediaIdentity()
     if (mediaIdentity) payload.mediaIdentity = mediaIdentity
+    if (mediaIdentity && state.lk.name) payload.mediaRoom = state.lk.name
+    payload.open = state.open
+    if (state.openKey) payload.openKey = state.openKey
 
     // O ack é tratado de forma SÍNCRONA (sem await): um "viewer:joined" que chegue
     // no mesmo pacote logo depois do ack já encontra a lista de espectadores reconstruída.
@@ -1395,10 +1494,11 @@
     state.title = typeof room.title === "string" ? room.title.trim() : ""
     state.startedAt = toMs(room.startedAt) || state.startedAt || Date.now()
     renderTitle()
-    if (typeof res.link === "string" && res.link) {
-      shareUrl = `${window.location.origin}${res.link}`
-      dom.shareLink.value = shareUrl
-    }
+    state.open = res.open === true
+    state.openKey = typeof res.openKey === "string" ? res.openKey : null
+    renderAccess(res.link)
+    for (const id of [...state.requests.keys()]) removeRequest(id)
+    for (const request of Array.isArray(res.requests) ? res.requests : []) addRequest(request)
 
     chat.setHistory(res.history)
     chat.setEnabled(true)
@@ -1418,7 +1518,8 @@
     // (ou um reinício do app) não interrompe o vídeo que já está sendo enviado.
     // Se o servidor deu outra identidade (outra transmissão), reconecta com ela.
     const current = currentMediaIdentity()
-    if (current && res.livekit.identity && current !== res.livekit.identity) disconnectMedia()
+    const otherRoom = current && res.mediaRoom && state.lk.name !== res.mediaRoom
+    if (current && (otherRoom || (res.livekit.identity && current !== res.livekit.identity))) disconnectMedia()
     if (!state.lk || state.lk.state === "disconnected") {
       state.lkAttempts = 0
       connectMedia(res.livekit)
@@ -1495,6 +1596,7 @@
     state.timers.forEach(clearInterval)
     state.timers = []
     for (const id of [...state.viewers.keys()]) removeViewer(id)
+    for (const id of [...state.requests.keys()]) removeRequest(id)
     disconnectMedia()
     releaseMedia()
     if (dom.switchDialog.open) dom.switchDialog.close()
@@ -1606,6 +1708,7 @@
   dom.lostEndBtn.addEventListener("click", endBroadcast)
   dom.endBtn.addEventListener("click", endBroadcast)
   dom.micBtn.addEventListener("click", toggleMic)
+  dom.openToggle.addEventListener("change", toggleOpen)
   dom.pauseBtn.addEventListener("click", () => setPaused(!state.paused))
   dom.resumeBtn.addEventListener("click", () => setPaused(false))
   dom.switchCancelBtn.addEventListener("click", () => dom.switchDialog.close())
@@ -1694,6 +1797,7 @@
     })
     dom.unsupportedNotice.hidden = canCapture
     updateMicUi()
+    renderAccess()
     updateCounts()
     updatePeerStat()
 

@@ -326,13 +326,13 @@ api.get("/channels/live", requireApiAuth, (req, res) => {
   res.json({ channels: roomManager.listLive({ excludeOwner: req.session.username }) })
 })
 
-// Público: dados do canal para o portão do espectador.
+// Público: só o mínimo para o portão do espectador (sem título nem audiência).
 api.get("/channels/:channel/public", (req, res) => {
   res.setHeader("Cache-Control", "no-store")
-  const info = roomManager.getChannelInfo(req.params.channel)
+  const link = roomManager.resolveLink(req.params.channel)
+  const info = link && (!link.viaKey || link.active) ? roomManager.getChannelInfo(link.channel) : null
   if (!info) return res.status(404).json({ error: "Canal não encontrado." })
-  const { channel, owner, live, title, viewerCount, startedAt } = info
-  return res.json({ channel, owner, live, title, viewerCount, startedAt })
+  return res.json({ owner: info.owner, live: info.live, open: link.viaKey })
 })
 
 // Encerra a transmissão do próprio canal pelo HTTP (fallback quando o socket do transmissor está caído).
@@ -382,7 +382,10 @@ app.get("/login.html", (req, res, next) => {
 // é servida mesmo assim (com 404) e mostra "Canal não encontrado".
 app.get("/w/:channel", (req, res) => {
   const canonical = channels.resolve(req.params.channel)
-  if (!canonical) return sendPage(res, "view.html", 404)
+  if (!canonical) {
+    const link = roomManager.resolveLink(req.params.channel)
+    return sendPage(res, "view.html", link && link.active ? 200 : 404)
+  }
   if (canonical !== req.params.channel || req.path !== channelPath(canonical)) {
     const query = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : ""
     return res.redirect(301, channelPath(canonical) + query)
@@ -428,7 +431,18 @@ app.use((err, req, res, next) => {
 
 // ---------- Socket.IO ----------
 
-const io = new Server(server, { maxHttpBufferSize: 1e5 })
+// O navegador sempre manda Origin no WebSocket: recusa páginas de outro site usando o cookie do usuário.
+function sameOrigin(req, callback) {
+  const { origin, host } = req.headers
+  if (!origin) return callback(null, true)
+  try {
+    return callback(null, new URL(origin).host === host)
+  } catch {
+    return callback(null, false)
+  }
+}
+
+const io = new Server(server, { maxHttpBufferSize: 1e5, allowRequest: sameOrigin })
 io.engine.use(sessionMiddleware)
 
 /** Recarrega a sessão do socket (respeita logout/expiração) e devolve o usuário. */
