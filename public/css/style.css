@@ -3020,6 +3020,153 @@ kbd {
 }
 
 /* --------------------------------------------------------------------------
+   Conta: foto, configurações e painel de contas
+   -------------------------------------------------------------------------- */
+
+.avatar-img {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.avatar-img--card {
+  width: 100%;
+  height: 100%;
+}
+
+.avatar-img--lg {
+  width: 72px;
+  height: 72px;
+}
+
+span.avatar-img--lg {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-strong);
+}
+
+.avatar-img[hidden],
+.settings-form[hidden],
+.gate__play[hidden] {
+  display: none;
+}
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  max-width: 420px;
+}
+
+.settings-form .field {
+  width: 100%;
+}
+
+.settings-form--inline {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  max-width: none;
+}
+
+.settings-form--inline .field {
+  width: auto;
+  flex: 1 1 180px;
+}
+
+.photo-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  flex-wrap: wrap;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+}
+
+.table th,
+.table td {
+  text-align: left;
+  padding: var(--sp-3) var(--sp-2);
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.table .tag {
+  margin-left: var(--sp-2);
+}
+
+/* --------------------------------------------------------------------------
+   Estúdio em tela larga: vídeo e controles à esquerda, pessoas e chat numa
+   coluna da altura da janela.
+   -------------------------------------------------------------------------- */
+
+.studio__below {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-3);
+  align-items: start;
+}
+
+@media (min-width: 1101px) {
+  .studio {
+    max-width: 1680px;
+  }
+
+  /* avisos à esquerda: à direita cobririam o campo do chat */
+  body:has(#studioView:not([hidden])) .toasts {
+    left: var(--sp-4);
+    right: auto;
+  }
+
+  /* o vídeo nunca empurra os controles para fora da janela */
+  .studio .stage {
+    width: min(100%, (100dvh - var(--topbar-h) - 190px) * 16 / 9);
+    min-width: min(100%, 480px);
+    margin: 0 auto;
+  }
+
+  .studio__side {
+    position: sticky;
+    top: calc(var(--topbar-h) + var(--sp-5));
+    height: calc(100dvh - var(--topbar-h) - 2 * var(--sp-5));
+    min-height: 420px;
+  }
+
+  .studio__side .viewer-list {
+    max-height: 22dvh;
+    overflow-y: auto;
+  }
+
+  .studio__side .chat {
+    flex: 1 1 0;
+    min-height: 240px;
+  }
+
+  .studio__side .chat__log {
+    max-height: none;
+    min-height: 0;
+  }
+}
+
+@media (max-width: 760px) {
+  .studio__below {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --------------------------------------------------------------------------
    Responsivo
    -------------------------------------------------------------------------- */
 

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#08080b" />
+    <meta name="robots" content="noindex" />
+    <title>Contas · DoomTransmit</title>
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/css/style.css" />
+    <script defer src="/js/common.js"></script>
+    <script defer src="/js/admin.js"></script>
+  </head>
+  <body>
+    <div class="cosmos" aria-hidden="true"></div>
+    <header class="topbar">
+      <div class="topbar__title">
+        <a class="brand" href="/" aria-label="DoomTransmit - voltar ao painel">
+          <span class="brand-mark i" data-icon="logo"></span>
+          <span class="brand-name">Doom<span>Transmit</span></span>
+        </a>
+        <span class="topbar__divider" aria-hidden="true"></span>
+        <span class="topbar__room">Contas</span>
+      </div>
+      <div class="topbar__actions">
+        <a href="/" class="btn btn-ghost btn-sm"><span class="i" data-icon="arrow-left"></span><span>Painel</span></a>
+      </div>
+    </header>
+    <main id="main" class="container stack">
+      <section class="panel">
+        <div class="panel__header"><h2 class="panel__title"><span class="i" data-icon="plus"></span>Nova conta</h2></div>
+        <form id="createForm" class="settings-form settings-form--inline" novalidate>
+          <div class="field">
+            <label for="createName">Usuário</label>
+            <input id="createName" class="input" type="text" autocomplete="off" maxlength="32" />
+          </div>
+          <div class="field">
+            <label for="createPassword">Senha (mínimo 8)</label>
+            <input id="createPassword" class="input" type="password" autocomplete="new-password" />
+          </div>
+          <div class="field">
+            <label for="createRole">Papel</label>
+            <select id="createRole" class="select"><option value="user">user</option><option value="admin">admin</option></select>
+          </div>
+          <button type="submit" class="btn btn-primary">Criar</button>
+        </form>
+      </section>
+
+      <section class="panel">
+        <div class="panel__header"><h2 class="panel__title"><span class="i" data-icon="users"></span>Contas do banco</h2></div>
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr><th>Usuário</th><th>Papel</th><th>OTP</th><th>Criada em</th><th>Ações</th></tr></thead>
+            <tbody id="userRows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <dialog class="modal" id="passDialog" aria-labelledby="passTitle">
+        <form id="resetForm" class="modal__body settings-form" novalidate>
+          <h2 class="modal__title" id="passTitle">Redefinir senha</h2>
+          <div class="field">
+            <label for="resetPassword">Nova senha (mínimo 8)</label>
+            <input id="resetPassword" class="input" type="password" autocomplete="new-password" />
+          </div>
+          <div class="row">
+            <button type="submit" class="btn btn-primary">Salvar</button>
+            <button type="button" class="btn btn-secondary" id="resetCancel">Cancelar</button>
+          </div>
+        </form>
+      </dialog>
+    </main>
+  </body>
+</html>

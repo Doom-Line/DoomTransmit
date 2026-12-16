@@ -247,6 +247,17 @@
     tickUptimes()
   }
 
+  /** Foto do dono; sem foto, o ícone de sempre. */
+  function ownerIcon(channelId) {
+    const holder = el("span", { className: "room-card__icon" }, [icon("logo")])
+    const photo = new Image()
+    photo.className = "avatar-img avatar-img--card"
+    photo.alt = ""
+    photo.onload = () => holder.replaceChildren(photo)
+    photo.src = `/api/channels/${encodeURIComponent(channelId)}/avatar`
+    return holder
+  }
+
   function renderChannel(item) {
     const owner = typeof item.owner === "string" ? item.owner : item.channel
     const title = (typeof item.title === "string" && item.title.trim()) || `Transmissão de ${owner}`
@@ -273,7 +284,7 @@
     )
 
     return el("li", { className: "room-card" }, [
-      el("span", { className: "room-card__icon" }, [icon("logo")]),
+      ownerIcon(item.channel),
       el("div", { className: "room-card__main" }, [
         el("h3", { className: "room-card__title", text: title, attrs: { title } }),
         el("div", { className: "room-card__meta" }, [

@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#08080b" />
+    <meta name="robots" content="noindex" />
+    <title>Configurações · DoomTransmit</title>
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/css/style.css" />
+    <script defer src="/js/common.js"></script>
+    <script defer src="/js/settings.js"></script>
+  </head>
+  <body>
+    <div class="cosmos" aria-hidden="true"></div>
+    <header class="topbar">
+      <div class="topbar__title">
+        <a class="brand" href="/" aria-label="DoomTransmit - voltar ao painel">
+          <span class="brand-mark i" data-icon="logo"></span>
+          <span class="brand-name">Doom<span>Transmit</span></span>
+        </a>
+        <span class="topbar__divider" aria-hidden="true"></span>
+        <span class="topbar__room">Configurações</span>
+      </div>
+      <div class="topbar__actions">
+        <a href="/" class="btn btn-ghost btn-sm"><span class="i" data-icon="arrow-left"></span><span>Painel</span></a>
+      </div>
+    </header>
+    <main id="main" class="container stack">
+      <section class="panel" id="adminCard" hidden>
+        <div class="panel__header"><h2 class="panel__title"><span class="i" data-icon="sliders"></span>Administração</h2></div>
+        <p class="muted">Criar e apagar contas, redefinir senhas e papéis.</p>
+        <p><a class="btn btn-primary" href="/admin.html"><span class="i" data-icon="users"></span>Abrir painel de contas</a></p>
+      </section>
+
+      <section class="panel">
+        <div class="panel__header"><h2 class="panel__title"><span class="i" data-icon="user"></span>Foto</h2></div>
+        <div class="photo-row">
+          <img id="photo" class="avatar-img avatar-img--lg" alt="Sua foto" hidden />
+          <span id="photoEmpty" class="avatar-img avatar-img--lg i" data-icon="user"></span>
+          <div class="row">
+            <label class="btn btn-secondary">Escolher foto<input id="photoInput" type="file" accept="image/*" class="sr-only" /></label>
+            <button type="button" class="btn btn-ghost" id="photoRemove" hidden>Remover</button>
+          </div>
+        </div>
+        <p class="field__hint">Aparece para quem assiste às suas transmissões.</p>
+      </section>
+
+      <section class="panel">
+        <div class="panel__header"><h2 class="panel__title"><span class="i" data-icon="link"></span>Nome de usuário</h2></div>
+        <form id="nameForm" class="settings-form" novalidate>
+          <div class="field">
+            <label for="newName">Novo nome</label>
+            <input id="newName" class="input" type="text" autocomplete="off" maxlength="32" />
+          </div>
+          <div class="field">
+            <label for="namePassword">Senha atual</label>
+            <input id="namePassword" class="input" type="password" autocomplete="current-password" />
+          </div>
+          <button type="submit" class="btn btn-primary">Trocar nome</button>
+        </form>
+        <p class="field__hint">O link do canal muda junto: <code id="nameLink"></code></p>
+      </section>
+
+      <section class="panel">
+        <div class="panel__header"><h2 class="panel__title"><span class="i" data-icon="lock"></span>Senha</h2></div>
+        <form id="passForm" class="settings-form" novalidate>
+          <div class="field">
+            <label for="passCurrent">Senha atual</label>
+            <input id="passCurrent" class="input" type="password" autocomplete="current-password" />
+          </div>
+          <div class="field">
+            <label for="passNew">Nova senha (mínimo 8)</label>
+            <input id="passNew" class="input" type="password" autocomplete="new-password" />
+          </div>
+          <div class="field">
+            <label for="passRepeat">Repita a nova senha</label>
+            <input id="passRepeat" class="input" type="password" autocomplete="new-password" />
+          </div>
+          <button type="submit" class="btn btn-primary">Trocar senha</button>
+        </form>
+      </section>
+
+      <section class="panel">
+        <div class="panel__header"><h2 class="panel__title"><span class="i" data-icon="zap"></span>Autenticador (OTP)</h2></div>
+        <p id="otpStatus" class="muted">Carregando…</p>
+        <form id="otpStartForm" class="settings-form" novalidate>
+          <div class="field">
+            <label for="otpPassword">Senha atual</label>
+            <input id="otpPassword" class="input" type="password" autocomplete="current-password" />
+          </div>
+          <button type="submit" class="btn btn-primary">Ativar autenticador</button>
+        </form>
+        <form id="otpConfirmForm" class="settings-form" novalidate hidden>
+          <div class="otp-setup">
+            <p class="muted">Leia o QR code no seu autenticador (ou digite a chave) e informe o código gerado.</p>
+            <img id="otpQr" alt="QR code do autenticador" width="220" height="220" />
+            <code id="otpSecret"></code>
+          </div>
+          <div class="field">
+            <label for="otpConfirmCode">Código de 6 números</label>
+            <input id="otpConfirmCode" class="input" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="7" />
+          </div>
+          <button type="submit" class="btn btn-primary">Confirmar</button>
+        </form>
+        <form id="otpDisableForm" class="settings-form" novalidate>
+          <div class="field">
+            <label for="otpOffPassword">Senha atual</label>
+            <input id="otpOffPassword" class="input" type="password" autocomplete="current-password" />
+          </div>
+          <div class="field">
+            <label for="otpOffCode">Código do autenticador</label>
+            <input id="otpOffCode" class="input" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="7" />
+          </div>
+          <button type="submit" class="btn btn-primary">Desativar</button>
+        </form>
+      </section>
+    </main>
+  </body>
+</html>

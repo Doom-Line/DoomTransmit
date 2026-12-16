@@ -111,9 +111,11 @@ Somente quem transmite precisa de conta. As contas ficam num banco SQLite (`user
 
 **Primeira execução:** o banco é preenchido com o `AUTH_USERS` do `.env` (`'usuario:senha,usuario2:senha2'`), e a conta de `ADMIN_USER` vira `admin`. Depois de conferir o login, apague `AUTH_USERS` do `.env`.
 
-**Código de uso único (OTP):** é opcional e ainda não dá para ativar pelo site. O login pede só a senha. A função de cadastro já existe (`otpSetup` em `src/users.js`), e quem tiver o código ativado passa a precisar dele.
+**Código de uso único (OTP):** opcional, ativado por cada conta em Configurações.
 
-**Gestão** (no servidor):
+**Configurações** (botão no topo): cada conta troca a própria foto, nome (o link do canal muda junto) e senha, e ativa ou desativa o autenticador. O `admin` tem também o **painel de contas** (`/admin.html`): criar, apagar, redefinir senha e OTP e mudar o papel. Só ele cria contas.
+
+**Gestão pelo terminal** (no servidor):
 
 ```bash
 docker exec -it doomtransmit-app node scripts/users.js list
@@ -124,7 +126,7 @@ docker exec -it doomtransmit-app node scripts/users.js role fulano admin
 docker exec -it doomtransmit-app node scripts/users.js remove fulano
 ```
 
-Depois de `add` ou `remove`, rode `docker compose restart app`. O papel `admin` ainda não libera nenhuma função extra no site.
+Depois de `add` ou `remove` pelo terminal, rode `docker compose restart app` (pelo painel não precisa).
 
 > 🔒 O banco guarda as chaves dos autenticadores: proteja o volume e as cópias de segurança dele.
 

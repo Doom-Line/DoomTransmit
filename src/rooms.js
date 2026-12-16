@@ -112,7 +112,16 @@ function sanitizeStatus(value) {
  * Gerencia os canais em memória e os eventos do Socket.IO.
  * `directory` vem de buildChannelDirectory (src/channels.js); `livekit` de src/livekit.js.
  */
-function createRoomManager({ io, config, directory, getSessionUsername, getClientIp, hostTokens, livekit }) {
+function createRoomManager({
+  io,
+  config,
+  directory,
+  getSessionUsername,
+  getClientIp,
+  hostTokens,
+  livekit,
+  userVersion = () => null,
+}) {
   /** canal -> sala ativa */
   const rooms = new Map()
   /** canal -> título escolhido pelo dono (sobrevive entre transmissões, só em memória) */
@@ -500,7 +509,7 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
       return { username: sessionUser, channel, fromSession: true }
     }
     const token = hostTokens.verify(rawToken)
-    if (token && directory.channelOf(token.username) === token.channel) {
+    if (token && directory.channelOf(token.username) === token.channel && userVersion(token.username) === token.version) {
       return { username: token.username, channel: token.channel, fromSession: false, tag: token.tag }
     }
     return { error: MSG.sessionExpired, code: "session-expired" }
@@ -511,7 +520,9 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
     const sessionUser = await getSessionUsername(socket)
     if (sessionUser) return sessionUser === room.owner
     const token = hostTokens.verify(socket.data.hostToken)
-    return Boolean(token && token.username === room.owner && token.channel === room.id)
+    return Boolean(
+      token && token.username === room.owner && token.channel === room.id && userVersion(token.username) === token.version,
+    )
   }
 
   // ---------- handlers ----------
@@ -574,7 +585,7 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
     // de origem para que o logout continue podendo revogá-lo.
     const sessionId = socket.request.session && socket.request.session.id
     const tag = identity.fromSession ? hostTokens.sessionTag(sessionId) : identity.tag
-    const hostToken = hostTokens.issue(channel, username, tag)
+    const hostToken = hostTokens.issue(channel, username, tag, userVersion(username))
 
     socket.join(room.id)
     socket.data.channel = room.id
@@ -984,6 +995,30 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
     }
   }
 
+  /** A conta tem transmissão no ar ou um transmissor conectado. */
+  function isBroadcasting(username) {
+    const room = rooms.get(directory.channelOf(username))
+    return Boolean(room && (room.live || room.hostSocketId))
+  }
+
+  /** Conta apagada, renomeada ou com a senha redefinida: encerra o que era dela. */
+  function revokeUser(username) {
+    const channel = directory.channelOf(username)
+    const room = channel && rooms.get(channel)
+    if (!room) return
+    const hostSocket = room.hostSocketId && io.sockets.sockets.get(room.hostSocketId)
+    if (hostSocket) hostSocket.emit("session:ended")
+    endBroadcast(room, "host-ended")
+    if (hostSocket && hostSocket.data.channel === room.id) leaveCurrentRoom(hostSocket)
+    for (const id of Array.from(room.pending.keys())) {
+      const socket = io.sockets.sockets.get(id)
+      if (!socket) continue
+      socket.emit("link:expired")
+      leaveCurrentRoom(socket)
+    }
+    maybeDeleteRoom(room)
+  }
+
   /** Avisa todos os canais ao vivo que o servidor vai reiniciar. */
   function notifyShutdown() {
     for (const room of rooms.values()) {
@@ -994,6 +1029,8 @@ function createRoomManager({ io, config, directory, getSessionUsername, getClien
   return {
     getChannelInfo,
     resolveLink,
+    isBroadcasting,
+    revokeUser,
     listLive,
     endBroadcastByOwner,
     onSessionEnded,

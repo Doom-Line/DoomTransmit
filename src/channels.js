@@ -83,6 +83,23 @@ function buildChannelDirectory(usernames, { warn = console.warn } = {}) {
   }
 }
 
+/** Diretório que pode ser remontado quando contas são criadas, renomeadas ou apagadas. */
+function createChannelDirectory() {
+  let current = buildChannelDirectory([])
+  return {
+    reload(usernames) {
+      current = buildChannelDirectory(usernames)
+    },
+    channelOf: (username) => current.channelOf(username),
+    ownerOf: (channelId) => current.ownerOf(channelId),
+    resolve: (channelId) => current.resolve(channelId),
+    entries: () => current.entries(),
+    get size() {
+      return current.size
+    },
+  }
+}
+
 function channelPath(slug) {
   return `/w/${slug}`
 }
@@ -93,5 +110,6 @@ module.exports = {
   slugify,
   normalizeChannelId,
   buildChannelDirectory,
+  createChannelDirectory,
   channelPath,
 }

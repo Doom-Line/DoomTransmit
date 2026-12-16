@@ -35,9 +35,9 @@ function createHostTokens(secret) {
     return crypto.createHmac("sha256", key).update(`sid:${sessionId}`).digest("base64url").slice(0, 16)
   }
 
-  function issue(channel, username, tag) {
+  function issue(channel, username, tag, version) {
     const payload = Buffer.from(
-      JSON.stringify({ c: channel, u: username, s: tag || null, e: Date.now() + TOKEN_TTL_MS }),
+      JSON.stringify({ c: channel, u: username, s: tag || null, v: version ?? null, e: Date.now() + TOKEN_TTL_MS }),
       "utf8",
     ).toString("base64url")
     return `${payload}.${sign(payload)}`
@@ -63,7 +63,7 @@ function createHostTokens(secret) {
     if (typeof data.e !== "number" || data.e <= Date.now()) return null
     const tag = typeof data.s === "string" ? data.s : null
     if (tag && revoked.has(tag)) return null
-    return { channel: data.c, username: data.u, tag }
+    return { channel: data.c, username: data.u, tag, version: data.v ?? null }
   }
 
   /** Invalida todos os tokens emitidos para uma sessão (logout). */

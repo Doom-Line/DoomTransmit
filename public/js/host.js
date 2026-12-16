@@ -1742,6 +1742,9 @@
     })
   }
 
+  // Mesmo "Copiar" do cartão do link, sem precisar rolar a página.
+  $("#quickCopyBtn").addEventListener("click", () => dom.copyLinkBtn.click())
+
   dom.shareLink.addEventListener("focus", () => dom.shareLink.select())
 
   /* ------------------------------------------------------------------ */

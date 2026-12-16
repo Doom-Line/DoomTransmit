@@ -11,12 +11,13 @@ const { Server } = require("socket.io")
 const { loadConfig } = require("./src/config")
 const { FailureLimiter } = require("./src/auth")
 const { openUserStore } = require("./src/users")
+const { createAccountRouter, sendAvatar } = require("./src/account")
 const { PruningMemoryStore } = require("./src/session-store")
 const { createHostTokens } = require("./src/host-token")
 const { createRoomManager } = require("./src/rooms")
 const { createLiveKit } = require("./src/livekit")
 const { isPlainObject, REACTION_EMOJIS } = require("./src/util")
-const { buildChannelDirectory, channelPath } = require("./src/channels")
+const { createChannelDirectory, channelPath, slugify } = require("./src/channels")
 
 const config = loadConfig()
 const PUBLIC_DIR = path.join(__dirname, "public")
@@ -56,7 +57,8 @@ if (config.sessionSecretGenerated) {
 
 const users = openUserStore(config.dataDir)
 // Um canal fixo por conta: /w/<slug do usuário>. Preenchido depois de abrir o banco.
-let channels
+const channels = createChannelDirectory()
+const reloadChannels = () => channels.reload(users.list().map((u) => u.username))
 
 async function loadAccounts() {
   const imported = await users.importUsers(config.users, config.adminUser)
@@ -69,7 +71,7 @@ async function loadAccounts() {
     console.warn("AVISO: nenhuma conta admin. Use: node scripts/users.js role <usuario> admin")
   }
   console.log(`${accounts.length} conta(s) no banco.`)
-  channels = buildChannelDirectory(accounts.map((u) => u.username))
+  reloadChannels()
   if (channels.size > 0) console.log(`Canais: ${channels.entries().map((e) => channelPath(e.channel)).join(", ")}`)
 }
 
@@ -161,8 +163,14 @@ app.use((req, res, next) => {
 
 app.use(sessionMiddleware)
 
+/** Sessão válida: a conta ainda existe e nome/senha não mudaram desde o login. */
+function isLoggedSession(sess) {
+  if (!sess || !sess.authenticated || typeof sess.username !== "string") return false
+  return users.sessionVersion(sess.username) === sess.sv
+}
+
 function isAuthenticated(req) {
-  return Boolean(req.session && req.session.authenticated && req.session.username)
+  return isLoggedSession(req.session)
 }
 
 function requireApiAuth(req, res, next) {
@@ -286,7 +294,7 @@ api.post("/login", async (req, res, next) => {
       if (err) return next(err)
       req.session.authenticated = true
       req.session.username = matched.username
-      req.session.role = matched.role
+      req.session.sv = users.sessionVersion(matched.username)
       req.session.loginAt = Date.now()
       return req.session.save((saveErr) => {
         if (saveErr) return next(saveErr)
@@ -365,6 +373,25 @@ api.delete("/channels/:channel/live", requireApiAuth, (req, res) => {
   return res.json({ ok: true })
 })
 
+// Público, como o nome do dono: foto de quem transmite no canal.
+api.get("/channels/:channel/avatar", (req, res) => {
+  const link = roomManager.resolveLink(req.params.channel)
+  const owner = link && (!link.viaKey || link.active) ? channels.ownerOf(link.channel) : null
+  return sendAvatar(res, owner ? users.getAvatar(owner) : null)
+})
+
+api.use(
+  createAccountRouter({
+    users,
+    limiter: loginLimiter,
+    requireAuth: requireApiAuth,
+    getRoomManager: () => roomManager,
+    reloadChannels,
+    channelOf: (username) => channels.channelOf(username),
+    buildSlug: slugify,
+  }),
+)
+
 api.use((req, res) => {
   res.status(404).json({ error: "Rota não encontrada." })
 })
@@ -381,7 +408,7 @@ app.get("/healthz", (req, res) => {
 // Páginas que exigem login. A checagem usa o caminho decodificado e
 // normalizado (o mesmo que o express.static resolve), para que variações como
 // "/%68ost.html", "//" ou "/js/../host.html" não escapem do redirecionamento.
-const PROTECTED_PAGES = new Set(["/", "/index.html", "/host.html"])
+const PROTECTED_PAGES = new Set(["/", "/index.html", "/host.html", "/settings.html", "/admin.html"])
 app.use((req, res, next) => {
   if (req.method !== "GET" && req.method !== "HEAD") return next()
   let decoded
@@ -391,6 +418,9 @@ app.use((req, res, next) => {
     return sendPage(res, "404.html", 404)
   }
   const normalized = path.posix.normalize(decoded.replace(/\\/g, "/")).replace(/\/+$/, "").toLowerCase() || "/"
+  if (normalized === "/admin.html" && isAuthenticated(req) && users.get(req.session.username)?.role !== "admin") {
+    return res.redirect(302, "/")
+  }
   if (PROTECTED_PAGES.has(normalized)) return requirePageAuth(req, res, next)
   return next()
 })
@@ -476,7 +506,7 @@ function getSessionUsername(socket) {
     return sess.reload((err) => {
       if (err) return resolve(null)
       const current = socket.request.session
-      return resolve(current && current.authenticated && typeof current.username === "string" ? current.username : null)
+      return resolve(isLoggedSession(current) ? current.username : null)
     })
   })
 }
@@ -495,6 +525,7 @@ async function start() {
     getClientIp,
     hostTokens: createHostTokens(config.sessionSecret),
     livekit,
+    userVersion: (username) => users.sessionVersion(username),
   })
   server.listen(config.port, () => {
     console.log(`DoomTransmit rodando em http://localhost:${config.port} (${config.nodeEnv})`)

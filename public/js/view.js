@@ -1398,6 +1398,16 @@
     dom.gateForm.addEventListener("submit", startWatching)
     dom.gateRetryBtn.addEventListener("click", () => window.location.reload())
     loadRoomInfo()
+    loadOwnerPhoto()
+  }
+
+  function loadOwnerPhoto() {
+    const photo = $("#ownerPhoto")
+    photo.onload = () => {
+      photo.hidden = false
+      $(".gate__play").hidden = true
+    }
+    photo.src = `/api/channels/${encodeURIComponent(channel)}/avatar`
   }
 
   /** Mostra dono/título do canal no portão (ou avisa logo se ele não existe). */

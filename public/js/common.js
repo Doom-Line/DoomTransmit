@@ -874,4 +874,14 @@
 
   // Scripts são "defer": o DOM já está pronto aqui.
   hydrateIcons()
+
+  // Botão de configurações: mostra a foto da conta, se houver.
+  const accountIcon = document.querySelector("#accountBtn .i")
+  if (accountIcon) {
+    const photo = new Image()
+    photo.className = "avatar-img"
+    photo.alt = ""
+    photo.onload = () => accountIcon.replaceWith(photo)
+    photo.src = "/api/account/avatar"
+  }
 })(window)

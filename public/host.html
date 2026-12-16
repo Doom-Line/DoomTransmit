@@ -28,6 +28,10 @@
         <span class="topbar__room" id="roomTitleLabel">Estúdio</span>
       </div>
       <div class="topbar__actions">
+        <a href="/settings.html" id="accountBtn" class="btn btn-ghost btn-sm" target="_blank" rel="noopener" title="Configurações da conta">
+          <span class="i" data-icon="sliders"></span>
+          <span class="btn-label-sm-hide">Configurações</span>
+        </a>
         <span id="connPill" class="pill" role="status" aria-live="polite">
           <span class="dot" id="connDot"></span>
           <span id="connText">Preparando</span>
@@ -148,6 +152,10 @@
               <span class="tool-btn__label" id="pauseLabel">Pausar</span>
             </button>
             <span class="spacer"></span>
+            <button type="button" class="tool-btn" id="quickCopyBtn" title="Copiar o link para quem vai assistir">
+              <span class="i" data-icon="link"></span>
+              <span class="tool-btn__label">Copiar link</span>
+            </button>
             <button type="button" class="tool-btn tool-btn--danger" id="endBtn" title="Encerrar a transmissão para todos">
               <span class="i" data-icon="stop"></span>
               <span class="tool-btn__label">Encerrar</span>
@@ -158,9 +166,8 @@
             <span><span class="i" data-icon="monitor"></span><span id="infoSource" class="source-info__text">Fonte: -</span></span>
             <span><span class="i" data-icon="volume"></span><span id="infoAudio" class="source-info__text">Áudio: -</span></span>
           </div>
-        </div>
 
-        <aside class="studio__side" aria-label="Painel lateral">
+          <div class="studio__below">
           <section class="panel" aria-labelledby="shareTitle">
             <div class="panel__header">
               <h2 class="panel__title" id="shareTitle"><span class="i" data-icon="link"></span>Link do seu canal</h2>
@@ -197,6 +204,23 @@
             </form>
           </section>
 
+          <section class="panel" aria-labelledby="statsTitle">
+            <div class="panel__header">
+              <h2 class="panel__title" id="statsTitle"><span class="i" data-icon="activity"></span>Estatísticas</h2>
+            </div>
+            <dl class="stats-grid">
+              <div class="stat"><dt>Envio total</dt><dd id="statBitrate">-</dd></div>
+              <div class="stat"><dt>Resolução</dt><dd id="statResolution">-</dd></div>
+              <div class="stat"><dt>Quadros/s</dt><dd id="statFps">-</dd></div>
+              <div class="stat"><dt>Assistindo</dt><dd id="statPeers">0</dd></div>
+              <div class="stat"><dt>Camadas</dt><dd id="statLayers">-</dd></div>
+              <div class="stat stat--wide" id="statLimitWrap" hidden><dt>Limitação</dt><dd id="statLimit">-</dd></div>
+            </dl>
+          </section>
+          </div>
+        </div>
+
+        <aside class="studio__side" aria-label="Painel lateral">
           <section class="panel" id="requestsPanel" aria-labelledby="requestsTitle" aria-live="polite" hidden>
             <div class="panel__header">
               <h2 class="panel__title" id="requestsTitle"><span class="i" data-icon="user"></span>Pedidos de entrada</h2>
@@ -212,20 +236,6 @@
             </div>
             <ul class="viewer-list" id="viewerList"></ul>
             <p class="list-empty" id="viewersEmpty">Ninguém assistindo ainda. Envie o link!</p>
-          </section>
-
-          <section class="panel" aria-labelledby="statsTitle">
-            <div class="panel__header">
-              <h2 class="panel__title" id="statsTitle"><span class="i" data-icon="activity"></span>Estatísticas</h2>
-            </div>
-            <dl class="stats-grid">
-              <div class="stat"><dt>Envio total</dt><dd id="statBitrate">-</dd></div>
-              <div class="stat"><dt>Resolução</dt><dd id="statResolution">-</dd></div>
-              <div class="stat"><dt>Quadros/s</dt><dd id="statFps">-</dd></div>
-              <div class="stat"><dt>Assistindo</dt><dd id="statPeers">0</dd></div>
-              <div class="stat"><dt>Camadas</dt><dd id="statLayers">-</dd></div>
-              <div class="stat stat--wide" id="statLimitWrap" hidden><dt>Limitação</dt><dd id="statLimit">-</dd></div>
-            </dl>
           </section>
 
           <section class="panel chat" aria-labelledby="chatTitle">
